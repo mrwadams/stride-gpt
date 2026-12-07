@@ -14,7 +14,6 @@ import html
 import os
 import re
 from collections import defaultdict
-from urllib.parse import urlparse
 
 import requests
 import streamlit as st
@@ -25,6 +24,7 @@ from components.drawio_editor import drawio_editor_component
 from dotenv import load_dotenv
 from dread import create_dread_assessment_prompt, dread_json_to_markdown
 from github import Github, GithubException
+from github_url import parse_github_repo_url
 from mitigations import create_mitigations_prompt
 from openai import OpenAI
 from provider_keys import PROVIDER_API_KEY_STATE, resolve_active_llm_config
@@ -433,25 +433,10 @@ def estimate_tokens(text, model="gpt-5.2"):
 
 
 def analyze_github_repo(repo_url):
-    # Extract owner and repo name from URL. Normalise the path first so a
-    # trailing slash or a ".git" suffix (e.g. ".../repo/" or ".../repo.git")
-    # doesn't get baked into the repo name and turn into a spurious 404.
-    parsed_url = urlparse(repo_url)
-    path = parsed_url.path.rstrip("/")
-    if path.endswith(".git"):
-        path = path[: -len(".git")]
-    parts = [p for p in path.split("/") if p]
-    if len(parts) < 2:
-        raise ValueError(
-            f"'{repo_url}' doesn't look like a GitHub repository URL. "
-            "Expected the form https://github.com/owner/repo."
-        )
-    owner = parts[-2]
-    repo_name = parts[-1]
+    hostname, owner, repo_name = parse_github_repo_url(repo_url)
 
     # Only send the GitHub token to github.com or a host the operator explicitly
     # allowlists via STRIDE_GPT_GHE_HOST — anything else would leak credentials.
-    hostname = (parsed_url.hostname or "").lower()
     ghe_host = os.getenv("STRIDE_GPT_GHE_HOST", "").strip().lower()
     token = st.session_state.get("github_api_key", "")
 
