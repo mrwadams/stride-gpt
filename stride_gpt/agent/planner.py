@@ -25,6 +25,14 @@ KEY_PATTERNS = [
 # Cap on how many of the discovered key files get shown to the planner LLM.
 KEY_FILE_SAMPLE_LIMIT = 200
 
+# Cap on the total lines in the planner's two-level directory listing. Each
+# directory is already capped at MAX_DIR_ENTRIES, but without a total the
+# worst case is about 200 x 200 lines (issue #327). Must stay above
+# MAX_DIR_ENTRIES + 2 so the whole top level (plus its own truncation line
+# and the marker below) always fits.
+MAX_OVERVIEW_LINES = 1000
+OVERVIEW_TRUNCATED_MARKER = "... (listing truncated: more subdirectory entries not shown)"
+
 PLANNER_SYSTEM_PROMPT = """You are a security architect planning a STRIDE threat model analysis of a codebase.
 
 Based on the file structure and key files provided, identify up to 7 subsystems to analyze for security threats. A subsystem is a deployable unit or a trust boundary: a service, a background worker, a frontend, a data store, or the deployment configuration. It is not a security concern. Authentication, input validation and secret handling are concerns that most services have, so list them as focus areas of the subsystem whose code implements them, not as subsystems of their own.
@@ -79,23 +87,41 @@ def _directory_overview(target_path: Path) -> str:
     separate subsystem candidates (issue #175). Both levels go through
     ``list_directory``, so they get its ``SKIP_DIRS`` filtering, symlink
     sandboxing and per-directory entry cap.
+
+    The output never exceeds ``MAX_OVERVIEW_LINES``. When it would, every
+    top-level entry is still listed, second-level entries are kept in order
+    until the budget runs out, and the listing ends with
+    ``OVERVIEW_TRUNCATED_MARKER`` so the planner knows it is incomplete.
     """
     top = list_directory(target_path, ".")
     try:
         entries = json.loads(top)
     except json.JSONDecodeError:  # an "Error: ..." string
         return top
-    lines: list[str] = []
+    children_by_dir: dict[str, list[str]] = {}
     for entry in entries:
         if entry["type"] != "directory":
-            lines.append(_format_entry(entry))
             continue
-        lines.append(f"{entry['name']}/")
         try:
             children = json.loads(list_directory(target_path, entry["name"]))
         except (json.JSONDecodeError, ValueError):
             continue
-        lines.extend(f"  {_format_entry(child)}" for child in children)
+        children_by_dir[entry["name"]] = [f"  {_format_entry(child)}" for child in children]
+
+    total = len(entries) + sum(len(children) for children in children_by_dir.values())
+    # None means everything fits; otherwise the second-level lines left,
+    # after the top level and the closing marker.
+    budget = None if total <= MAX_OVERVIEW_LINES else max(0, MAX_OVERVIEW_LINES - len(entries) - 1)
+    lines: list[str] = []
+    for entry in entries:
+        lines.append(_format_entry(entry))
+        children = children_by_dir.get(entry["name"], []) if entry["type"] == "directory" else []
+        if budget is not None:
+            children = children[:budget]
+            budget -= len(children)
+        lines.extend(children)
+    if budget is not None:
+        lines.append(OVERVIEW_TRUNCATED_MARKER)
     return "\n".join(lines)
 
 

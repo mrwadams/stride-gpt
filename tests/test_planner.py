@@ -7,11 +7,16 @@ from unittest.mock import patch
 
 import pytest
 
+from stride_gpt.agent import planner
 from stride_gpt.agent.planner import (
+    MAX_OVERVIEW_LINES,
+    OVERVIEW_TRUNCATED_MARKER,
     _build_plan,
+    _directory_overview,
     _diverse_key_files,
     create_plan,
 )
+from stride_gpt.agent.tools import MAX_DIR_ENTRIES
 from stride_gpt.core.schemas import LLMResponse
 
 # ---------------------------------------------------------------------------
@@ -284,6 +289,63 @@ class TestCreatePlanDirectoryOverview:
         listing = prompt.split("## Directory Structure\n", 1)[1].split("\n\n", 1)[0]
         assert listing.splitlines() == ["README.md", "services/", "  a/", "  b/"]
 
+
+
+class TestDirectoryOverviewTotalCap:
+    """_directory_overview caps its total line count (issue #327)."""
+
+    @staticmethod
+    def _make_tree(root, dirs, files_per_dir):
+        for d in range(dirs):
+            sub = root / f"d{d:03d}"
+            sub.mkdir()
+            for f in range(files_per_dir):
+                (sub / f"f{f:03d}.py").write_text("")
+
+    def test_cap_leaves_room_for_whole_top_level(self):
+        # Top level: up to MAX_DIR_ENTRIES entries plus list_directory's own
+        # truncation line, then the overview's closing marker.
+        assert MAX_OVERVIEW_LINES > MAX_DIR_ENTRIES + 2
+
+    def test_tree_under_cap_is_unchanged(self, tmp_path):
+        self._make_tree(tmp_path, dirs=3, files_per_dir=2)
+        (tmp_path / "README.md").write_text("x\n")
+
+        assert _directory_overview(tmp_path).splitlines() == [
+            "README.md",
+            "d000/", "  f000.py", "  f001.py",
+            "d001/", "  f000.py", "  f001.py",
+            "d002/", "  f000.py", "  f001.py",
+        ]
+
+    def test_tree_over_cap_is_truncated_with_marker(self, tmp_path):
+        dirs, files_per_dir = 8, 150  # 8 + 8 * 150 lines uncapped
+        assert dirs + dirs * files_per_dir > MAX_OVERVIEW_LINES
+        self._make_tree(tmp_path, dirs=dirs, files_per_dir=files_per_dir)
+
+        lines = _directory_overview(tmp_path).splitlines()
+
+        assert len(lines) == MAX_OVERVIEW_LINES
+        assert lines[-1] == OVERVIEW_TRUNCATED_MARKER
+        # Every top-level directory is still listed.
+        assert [line for line in lines if not line.startswith(" ")][:-1] == [
+            f"d{d:03d}/" for d in range(dirs)
+        ]
+        # Second-level entries are kept in order until the budget runs out.
+        assert lines[:3] == ["d000/", "  f000.py", "  f001.py"]
+
+    def test_top_level_kept_when_it_nearly_fills_the_cap(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(planner, "MAX_OVERVIEW_LINES", 12)
+        self._make_tree(tmp_path, dirs=10, files_per_dir=3)
+
+        lines = _directory_overview(tmp_path).splitlines()
+
+        assert len(lines) == 12
+        assert lines[:2] == ["d000/", "  f000.py"]
+        assert [line for line in lines if not line.startswith(" ")] == [
+            *(f"d{d:03d}/" for d in range(10)),
+            OVERVIEW_TRUNCATED_MARKER,
+        ]
 
 class TestCreatePlanKeyFileCounts:
     @patch("stride_gpt.agent.planner.call_llm")
