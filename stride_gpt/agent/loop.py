@@ -192,8 +192,10 @@ def run_analysis(
 
         progress.status(format_plan_for_display(plan))
 
-    # Report token budget so the user knows what context limit is in effect
-    progress.token_budget(models.worker.model_name, ctx.context_window, source=ctx.budget_source.value)
+    # Report the worker's context window so the user knows when compression
+    # kicks in. It is not a run-level spending cap; only the per-subsystem
+    # max_llm_calls / max_tool_calls bound the work.
+    progress.context_window(models.worker.model_name, ctx.context_window, source=ctx.budget_source.value)
     if models.tiered:
         from stride_gpt.config import friendly_provider
 
@@ -519,7 +521,6 @@ def _build_metadata(
     llm_calls: int,
     tool_calls: int,
     findings: list[SubsystemFinding],
-    status: str | None = None,
     resumed_subsystems: list[str] | None = None,
     rerun_subsystems: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -542,8 +543,6 @@ def _build_metadata(
         "resumed_subsystems": resumed_subsystems or [],
         "rerun_subsystems": rerun_subsystems or [],
     }
-    if status:
-        meta["status"] = status
     return meta
 
 
