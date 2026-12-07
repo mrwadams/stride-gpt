@@ -40,7 +40,7 @@ stride-gpt = "stride_gpt.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8.4",
-    "ruff==0.17.3",
+    "ruff==0.17.6",
 ]
 # Streamlit web-app deps (apps/web). Kept out of [project.dependencies] so the
 # published CLI wheel stays lean; a dependency-group is local/deploy-only and is
@@ -104,8 +104,9 @@ constraint-dependencies = [
     "certifi>=2026.10.19",
     # filelock via huggingface-hub (tokenizers <- litellm): soft-lock and
     # ReadWriteLock path handling (CVE-2026-112907, CVE-2026-112913,
-    # CVE-2026-112940, <4.2.1).
-    "filelock>=4.2.1",
+    # CVE-2026-112940, <4.2.1), then 30 local-account lock-file and
+    # ReadWriteLock advisories (CVE-2026-144333..144405, <4.3.0).
+    "filelock>=4.3.0",
 ]
 
 [build-system]
