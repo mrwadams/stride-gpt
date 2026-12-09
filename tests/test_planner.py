@@ -292,7 +292,9 @@ class TestCreatePlanDirectoryOverview:
 
 
 class TestDirectoryOverviewTotalCap:
-    """_directory_overview caps its total line count (issue #327)."""
+    """_directory_overview caps its total line count (issues #327, #366)."""
+
+    CUT = "  ... (more entries not shown)"
 
     @staticmethod
     def _make_tree(root, dirs, files_per_dir):
@@ -304,8 +306,9 @@ class TestDirectoryOverviewTotalCap:
 
     def test_cap_leaves_room_for_whole_top_level(self):
         # Top level: up to MAX_DIR_ENTRIES entries plus list_directory's own
-        # truncation line, then the overview's closing marker.
-        assert MAX_OVERVIEW_LINES > MAX_DIR_ENTRIES + 2
+        # truncation line. Then one child and one cut marker under each of
+        # up to MAX_DIR_ENTRIES directories, and the closing marker.
+        assert MAX_OVERVIEW_LINES >= (MAX_DIR_ENTRIES + 1) + 2 * MAX_DIR_ENTRIES + 1
 
     def test_tree_under_cap_is_unchanged(self, tmp_path):
         self._make_tree(tmp_path, dirs=3, files_per_dir=2)
@@ -331,8 +334,67 @@ class TestDirectoryOverviewTotalCap:
         assert [line for line in lines if not line.startswith(" ")][:-1] == [
             f"d{d:03d}/" for d in range(dirs)
         ]
-        # Second-level entries are kept in order until the budget runs out.
+        # Each directory keeps its first children in order.
         assert lines[:3] == ["d000/", "  f000.py", "  f001.py"]
+
+    @staticmethod
+    def _children_by_dir(lines):
+        children: dict[str, list[str]] = {}
+        current = None
+        for line in lines:
+            if line.startswith("  "):
+                children[current].append(line)
+            else:
+                current = line
+                children[current] = []
+        return children
+
+    def test_late_sorting_directory_keeps_children(self, tmp_path):
+        # Issue #366: these sort before services/ and used to take the whole
+        # second-level budget, leaving services/ bare.
+        large = ("assets", "config", "docs", "examples", "lib", "scripts")
+        for name in large:
+            (tmp_path / name).mkdir()
+            for f in range(190):
+                (tmp_path / name / f"f{f:03d}.md").write_text("")
+        (tmp_path / "services").mkdir()
+        (tmp_path / "services" / "web").mkdir()
+        (tmp_path / "services" / "worker").mkdir()
+
+        lines = _directory_overview(tmp_path).splitlines()
+
+        assert len(lines) == MAX_OVERVIEW_LINES
+        assert lines[-1] == OVERVIEW_TRUNCATED_MARKER
+        children = self._children_by_dir(lines[:-1])
+        assert children["services/"] == ["  web/", "  worker/"]
+        # The large directories share the rest and each shows it was cut.
+        for name in (f"{d}/" for d in large):
+            assert children[name][0] == "  f000.md"
+            assert children[name][-1] == self.CUT
+
+    def test_budget_is_shared_across_many_directories(self, tmp_path):
+        dirs, files_per_dir = 150, 10  # 150 + 150 * 10 lines uncapped
+        self._make_tree(tmp_path, dirs=dirs, files_per_dir=files_per_dir)
+
+        lines = _directory_overview(tmp_path).splitlines()
+
+        assert len(lines) == MAX_OVERVIEW_LINES
+        children = self._children_by_dir(lines[:-1])
+        assert list(children) == [f"d{d:03d}/" for d in range(dirs)]
+        for name, kept in children.items():
+            # At least one child, then the marker for the ones that were cut.
+            assert kept[0] == "  f000.py", name
+            assert kept[-1] == self.CUT, name
+            assert self.CUT not in kept[:-1], name
+
+    def test_directory_that_fits_is_not_marked(self, tmp_path):
+        self._make_tree(tmp_path, dirs=8, files_per_dir=150)
+        (tmp_path / "zzz").mkdir()
+        (tmp_path / "zzz" / "only.py").write_text("")
+
+        children = self._children_by_dir(_directory_overview(tmp_path).splitlines()[:-1])
+
+        assert children["zzz/"] == ["  only.py"]
 
     def test_top_level_kept_when_it_nearly_fills_the_cap(self, tmp_path, monkeypatch):
         monkeypatch.setattr(planner, "MAX_OVERVIEW_LINES", 12)
@@ -341,7 +403,9 @@ class TestDirectoryOverviewTotalCap:
         lines = _directory_overview(tmp_path).splitlines()
 
         assert len(lines) == 12
-        assert lines[:2] == ["d000/", "  f000.py"]
+        # The single second-level line marks d000 as cut rather than showing
+        # one child that would make it look complete.
+        assert lines[:2] == ["d000/", self.CUT]
         assert [line for line in lines if not line.startswith(" ")] == [
             *(f"d{d:03d}/" for d in range(10)),
             OVERVIEW_TRUNCATED_MARKER,

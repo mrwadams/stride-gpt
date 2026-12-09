@@ -27,9 +27,10 @@ KEY_FILE_SAMPLE_LIMIT = 200
 
 # Cap on the total lines in the planner's two-level directory listing. Each
 # directory is already capped at MAX_DIR_ENTRIES, but without a total the
-# worst case is about 200 x 200 lines (issue #327). Must stay above
-# MAX_DIR_ENTRIES + 2 so the whole top level (plus its own truncation line
-# and the marker below) always fits.
+# worst case is about 200 x 200 lines (issue #327). Must be at least
+# 3 * MAX_DIR_ENTRIES + 2: the whole top level (plus its own truncation
+# line), one child and one cut marker under each top-level directory, and
+# the closing marker below always fit.
 MAX_OVERVIEW_LINES = 1000
 OVERVIEW_TRUNCATED_MARKER = "... (listing truncated: more subdirectory entries not shown)"
 
@@ -89,9 +90,10 @@ def _directory_overview(target_path: Path) -> str:
     sandboxing and per-directory entry cap.
 
     The output never exceeds ``MAX_OVERVIEW_LINES``. When it would, every
-    top-level entry is still listed, second-level entries are kept in order
-    until the budget runs out, and the listing ends with
-    ``OVERVIEW_TRUNCATED_MARKER`` so the planner knows it is incomplete.
+    top-level entry is still listed, the second-level budget is shared
+    across top-level directories by ``_share_second_level``, and the listing
+    ends with ``OVERVIEW_TRUNCATED_MARKER`` so the planner knows it is
+    incomplete.
     """
     top = list_directory(target_path, ".")
     try:
@@ -109,20 +111,60 @@ def _directory_overview(target_path: Path) -> str:
         children_by_dir[entry["name"]] = [f"  {_format_entry(child)}" for child in children]
 
     total = len(entries) + sum(len(children) for children in children_by_dir.values())
-    # None means everything fits; otherwise the second-level lines left,
-    # after the top level and the closing marker.
-    budget = None if total <= MAX_OVERVIEW_LINES else max(0, MAX_OVERVIEW_LINES - len(entries) - 1)
+    truncated = total > MAX_OVERVIEW_LINES
+    if truncated:
+        # The second-level lines left after the top level and the closing marker.
+        budget = max(0, MAX_OVERVIEW_LINES - len(entries) - 1)
+        kept = _share_second_level(
+            {name: len(children) for name, children in children_by_dir.items()}, budget,
+        )
     lines: list[str] = []
     for entry in entries:
         lines.append(_format_entry(entry))
         children = children_by_dir.get(entry["name"], []) if entry["type"] == "directory" else []
-        if budget is not None:
-            children = children[:budget]
-            budget -= len(children)
+        if truncated and children:
+            keep = kept[entry["name"]]
+            if keep is None:
+                children = []
+            elif keep < len(children):
+                children = [*children[:keep], f"  {_format_entry({'type': 'truncated'})}"]
         lines.extend(children)
-    if budget is not None:
+    if truncated:
         lines.append(OVERVIEW_TRUNCATED_MARKER)
     return "\n".join(lines)
+
+
+def _share_second_level(sizes: dict[str, int], budget: int) -> dict[str, int | None]:
+    """How many children each top-level directory keeps within ``budget`` lines.
+
+    ``sizes`` maps each directory to its child count, in listing order.
+    Handing the budget out in that order let directories that sort early use
+    all of it, and every later directory showed as a bare ``name/`` line that
+    reads as empty (issue #366, the #175 blind spot again). So share it
+    round-robin, as ``_tree_round_robin`` does for the key files: each pass
+    gives every directory one more line before any gets a second.
+
+    A directory's first turn buys the cut marker shown under it while it
+    keeps fewer than all its children; each later turn adds a child. The
+    turn that adds the last child is free, because the child replaces the
+    marker. ``None`` means the budget ran out before the directory's first
+    turn, which ``MAX_OVERVIEW_LINES`` is sized to prevent.
+    """
+    keep: dict[str, int | None] = dict.fromkeys(sizes)
+    progressed = True
+    while progressed:
+        progressed = False
+        for name, size in sizes.items():
+            current = keep[name]
+            if size == 0 or current == size:
+                continue
+            cost = 1 if current is None or current + 1 < size else 0
+            if cost > budget:
+                continue
+            budget -= cost
+            keep[name] = 0 if current is None else current + 1
+            progressed = True
+    return keep
 
 
 def _format_entry(entry: dict) -> str:
