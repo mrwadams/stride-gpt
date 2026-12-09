@@ -299,6 +299,11 @@ def grep_content(
     """
     deadline = time.monotonic() + GREP_DEADLINE_SECONDS
     resolved = _resolve_safe_path(root, path)
+    # os.walk yields nothing for a missing path, so without this check a
+    # mistyped path would return "[]", the same answer as a search that matched
+    # nothing.
+    if not resolved.is_file() and not resolved.is_dir():
+        return f"Error: not a file or directory: {path}"
     root_resolved = root.resolve()
 
     if len(pattern) > MAX_GREP_PATTERN_LEN:

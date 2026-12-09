@@ -343,6 +343,15 @@ class TestGrepContent:
         assert len(result) >= 1
         assert result[0]["file"] == "config.yaml"
 
+    @pytest.mark.parametrize("path", ["no_such_dir", "src/no_such_file.py"])
+    def test_missing_path_is_an_error_not_an_empty_result(self, sandbox_dir: Path, path: str):
+        """``[]`` means the search ran and matched nothing. A path that isn't
+        there has to say so, or a mistyped directory reads as proof that the
+        code has no match."""
+        result = grep_content(sandbox_dir, "login", path=path)
+        assert result.startswith("Error")
+        assert path in result
+
     def test_rejects_overlong_pattern(self, sandbox_dir: Path):
         """ReDoS guard: an LLM-supplied pattern longer than the cap is refused
         before it ever reaches re.compile, so it can't hang the agent loop."""
