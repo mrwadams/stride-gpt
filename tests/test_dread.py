@@ -121,6 +121,17 @@ class TestParseDreadResponse:
         parsed = _parse_dread_response(content)
         assert parsed["Risk Assessment"][0]["Threat Type"] == "X"
 
+    def test_url_in_a_value_is_not_treated_as_a_comment(self):
+        content = (
+            '{\n'
+            '  "Risk Assessment": [\n'
+            '    {"Threat Type": "Spoofing", "Scenario": "Redirect to http://evil.example"}\n'
+            '  ]\n'
+            '}'
+        )
+        parsed = _parse_dread_response(content)
+        assert parsed["Risk Assessment"][0]["Scenario"] == "Redirect to http://evil.example"
+
     def test_unparseable_returns_error_fallback(self):
         """A response that can't be parsed yields the structured error fallback
         so downstream rendering still has the expected shape."""
