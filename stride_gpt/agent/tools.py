@@ -7,6 +7,7 @@ Tool definitions use OpenAI function-calling format.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import json
 import math
 import os
@@ -225,8 +226,35 @@ def list_directory(root: Path, path: str = ".") -> str:
     return json.dumps(entries, indent=2)
 
 
+def _glob_matches(rel_path: str, pattern: str) -> bool:
+    """Whether a file matches a ``search_files`` pattern.
+
+    A pattern without a ``/`` matches the file name at any depth. One with a
+    ``/`` matches ``rel_path``, the file's path under the searched directory,
+    one segment at a time: ``*`` stays inside a directory and a ``**`` segment
+    matches any number of directories, including none. ``.`` and empty
+    segments are dropped, so ``./src/*.py`` means ``src/*.py``. Models write
+    ``**/*.py`` out of habit, and matched against the bare file name it found
+    nothing, which reads as "no such files".
+    """
+    if "/" not in pattern:
+        return fnmatch.fnmatch(rel_path.rsplit("/", 1)[-1], pattern)
+    parts = rel_path.split("/")
+    globs = [glob for glob in pattern.split("/") if glob not in ("", ".")]
+
+    @functools.cache
+    def match(i: int, j: int) -> bool:
+        if j == len(globs):
+            return i == len(parts)
+        if globs[j] == "**":
+            return any(match(k, j + 1) for k in range(i, len(parts) + 1))
+        return i < len(parts) and fnmatch.fnmatch(parts[i], globs[j]) and match(i + 1, j + 1)
+
+    return match(0, 0)
+
+
 def search_files(root: Path, pattern: str, path: str = ".") -> str:
-    """Search for files matching a glob pattern."""
+    """Search for files matching a glob pattern (see :func:`_glob_matches`)."""
     resolved = _resolve_safe_path(root, path)
     if not resolved.is_dir():
         return f"Error: not a directory: {path}"
@@ -236,8 +264,8 @@ def search_files(root: Path, pattern: str, path: str = ".") -> str:
         # Prune skipped directories
         dirnames[:] = [d for d in dirnames if not _should_skip(d)]
         for filename in filenames:
-            if fnmatch.fnmatch(filename, pattern):
-                full = Path(dirpath) / filename
+            full = Path(dirpath) / filename
+            if _glob_matches(full.relative_to(resolved).as_posix(), pattern):
                 rel = str(full.relative_to(root_resolved))
                 matches.append(rel)
                 if len(matches) >= MAX_SEARCH_RESULTS:
@@ -440,7 +468,11 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "properties": {
                     "pattern": {
                         "type": "string",
-                        "description": "Glob pattern to match filenames (e.g. '*.py', '*.yaml').",
+                        "description": (
+                            "Glob pattern. Without a '/' it matches file names at any depth "
+                            "(e.g. '*.py', '*.yaml'); with one it matches the path under "
+                            "`path` (e.g. 'src/**/*.py')."
+                        ),
                     },
                     "path": {
                         "type": "string",

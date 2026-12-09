@@ -299,6 +299,39 @@ class TestSearchFiles:
         result = json.loads(search_files(sandbox_dir, "*.js"))
         assert not any("node_modules" in f for f in result)
 
+    @pytest.mark.parametrize(
+        ("pattern", "expected"),
+        [
+            ("**/*.py", {"app.py", "crlf.py", "src/auth.py", "src/utils.py"}),
+            ("src/*.py", {"src/auth.py", "src/utils.py"}),
+            ("**/auth.py", {"src/auth.py"}),
+            ("./src/*.py", {"src/auth.py", "src/utils.py"}),
+            ("./*.py", {"app.py", "crlf.py"}),
+        ],
+    )
+    def test_pattern_with_a_slash_matches_the_path(
+        self, sandbox_dir: Path, pattern: str, expected: set[str]
+    ):
+        """Models write globs like ``**/*.py``. Matched against the bare file
+        name, a pattern with a slash found nothing, which reads as "no such
+        files"."""
+        assert set(json.loads(search_files(sandbox_dir, pattern))) == expected
+
+    def test_double_star_matches_any_number_of_directories(self, sandbox_dir: Path):
+        (sandbox_dir / "src" / "routes").mkdir()
+        (sandbox_dir / "src" / "routes" / "admin.py").write_text("")
+        result = set(json.loads(search_files(sandbox_dir, "src/**/*.py")))
+        assert result == {"src/auth.py", "src/utils.py", "src/routes/admin.py"}
+        # A single * stays inside one directory.
+        result = set(json.loads(search_files(sandbox_dir, "src/*.py")))
+        assert result == {"src/auth.py", "src/utils.py"}
+
+    def test_path_pattern_is_relative_to_the_searched_directory(self, sandbox_dir: Path):
+        (sandbox_dir / "src" / "routes").mkdir()
+        (sandbox_dir / "src" / "routes" / "admin.py").write_text("")
+        result = json.loads(search_files(sandbox_dir, "routes/*.py", path="src"))
+        assert result == ["src/routes/admin.py"]
+
 
 # ---------------------------------------------------------------------------
 # grep_content
