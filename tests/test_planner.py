@@ -89,6 +89,22 @@ class TestBuildPlan:
         assert sub.key_files == []
         assert sub.focus_areas == []
 
+    def test_a_bare_string_list_field_becomes_one_entry(self):
+        data = {"subsystems": [
+            {"name": "Auth", "key_files": "auth.py", "focus_areas": "Session fixation"},
+        ]}
+        sub = _build_plan(data, "/tmp/test").subsystems[0]
+        assert sub.key_files == ["auth.py"]
+        assert sub.focus_areas == ["Session fixation"]
+
+    def test_non_string_list_entries_are_dropped(self):
+        data = {"subsystems": [
+            {"name": "Auth", "key_files": [{"path": "auth.py"}, "login.py"], "focus_areas": [1, None]},
+        ]}
+        sub = _build_plan(data, "/tmp/test").subsystems[0]
+        assert sub.key_files == ["login.py"]
+        assert sub.focus_areas == []
+
     def test_null_subsystems_falls_back_to_full_codebase(self):
         plan = _build_plan({"subsystems": None}, "/tmp/test")
         assert [s.name for s in plan.subsystems] == ["Full Codebase"]
