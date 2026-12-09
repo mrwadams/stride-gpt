@@ -136,6 +136,18 @@ class TestThreatTableRow:
         # Last cell should be empty before the trailing pipe.
         assert row.endswith("|  |")
 
+    def test_affected_subsystems_given_as_one_string(self):
+        threat = {"Threat Type": "T", "Scenario": "s", "Potential Impact": "i",
+                  "Affected Subsystems": "Auth API"}
+        row = threat_table_row(threat, False, False, False, False, cross_cutting=True)
+        assert row.endswith("| Auth API |")
+
+    def test_null_affected_subsystems_is_an_empty_cell(self):
+        threat = {"Threat Type": "T", "Scenario": "s", "Potential Impact": "i",
+                  "Affected Subsystems": None}
+        row = threat_table_row(threat, False, False, False, False, cross_cutting=True)
+        assert row.endswith("|  |")
+
 
 class TestFormatMitreCell:
     def test_object_form(self):
