@@ -33,6 +33,9 @@ KEY_FILE_SAMPLE_LIMIT = 200
 # the closing marker below always fit.
 MAX_OVERVIEW_LINES = 1000
 OVERVIEW_TRUNCATED_MARKER = "... (listing truncated: more subdirectory entries not shown)"
+# Shown in place of a directory's entries that were cut, whether by
+# list_directory's per-directory cap or by the overview's total cap.
+ENTRIES_CUT_MARKER = "... (more entries not shown)"
 
 PLANNER_SYSTEM_PROMPT = """You are a security architect planning a STRIDE threat model analysis of a codebase.
 
@@ -112,6 +115,7 @@ def _directory_overview(target_path: Path) -> str:
 
     total = len(entries) + sum(len(children) for children in children_by_dir.values())
     truncated = total > MAX_OVERVIEW_LINES
+    kept: dict[str, int | None] = {}
     if truncated:
         # The second-level lines left after the top level and the closing marker.
         budget = max(0, MAX_OVERVIEW_LINES - len(entries) - 1)
@@ -127,7 +131,7 @@ def _directory_overview(target_path: Path) -> str:
             if keep is None:
                 children = []
             elif keep < len(children):
-                children = [*children[:keep], f"  {_format_entry({'type': 'truncated'})}"]
+                children = [*children[:keep], f"  {ENTRIES_CUT_MARKER}"]
         lines.extend(children)
     if truncated:
         lines.append(OVERVIEW_TRUNCATED_MARKER)
@@ -171,7 +175,7 @@ def _format_entry(entry: dict) -> str:
     if entry["type"] == "directory":
         return f"{entry['name']}/"
     if entry["type"] == "truncated":
-        return "... (more entries not shown)"
+        return ENTRIES_CUT_MARKER
     if entry["type"] == "symlink":
         return f"{entry['name']} (symlink)"
     return entry["name"]

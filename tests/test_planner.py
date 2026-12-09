@@ -9,6 +9,7 @@ import pytest
 
 from stride_gpt.agent import planner
 from stride_gpt.agent.planner import (
+    ENTRIES_CUT_MARKER,
     MAX_OVERVIEW_LINES,
     OVERVIEW_TRUNCATED_MARKER,
     _build_plan,
@@ -294,7 +295,7 @@ class TestCreatePlanDirectoryOverview:
 class TestDirectoryOverviewTotalCap:
     """_directory_overview caps its total line count (issues #327, #366)."""
 
-    CUT = "  ... (more entries not shown)"
+    CUT = f"  {ENTRIES_CUT_MARKER}"
 
     @staticmethod
     def _make_tree(root, dirs, files_per_dir):
@@ -395,6 +396,20 @@ class TestDirectoryOverviewTotalCap:
         children = self._children_by_dir(_directory_overview(tmp_path).splitlines()[:-1])
 
         assert children["zzz/"] == ["  only.py"]
+
+    def test_directory_over_entry_cap_gets_one_marker(self, tmp_path):
+        # list_directory cuts each directory at MAX_DIR_ENTRIES and adds its
+        # own marker line. When the total cap cuts further, that line goes
+        # with the other cut children, so only one marker is shown.
+        self._make_tree(tmp_path, dirs=6, files_per_dir=MAX_DIR_ENTRIES + 50)
+
+        children = self._children_by_dir(_directory_overview(tmp_path).splitlines()[:-1])
+
+        assert len(children) == 6
+        for name, kept in children.items():
+            assert kept[0] == "  f000.py", name
+            assert kept[-1] == self.CUT, name
+            assert kept.count(self.CUT) == 1, name
 
     def test_top_level_kept_when_it_nearly_fills_the_cap(self, tmp_path, monkeypatch):
         monkeypatch.setattr(planner, "MAX_OVERVIEW_LINES", 12)
