@@ -232,6 +232,10 @@ class TestIsMitreTechniqueId:
         assert not is_mitre_technique_id("AML.")  # prefix only
         assert not is_mitre_technique_id("T")
         assert not is_mitre_technique_id("")
+        assert not is_mitre_technique_id("T1190 (Exploit Public-Facing Application)")
+        assert not is_mitre_technique_id("T1078.")
+        assert not is_mitre_technique_id("T1190/../../evil")
+        assert not is_mitre_technique_id("AML.foo bar")
 
 
 class TestMitreUrl:

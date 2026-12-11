@@ -10,8 +10,12 @@ shape.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any, NamedTuple
+
+_ENTERPRISE_MITRE_RE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+_ATLAS_MITRE_RE = re.compile(r"^AML\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*$")
 
 
 class ExtraColumns(NamedTuple):
@@ -297,9 +301,7 @@ def is_mitre_technique_id(value: str) -> bool:
     ``"see the notes"`` is dropped rather than rendered as a technique.
     """
     tid = value.strip()
-    if tid.startswith("AML.") and len(tid) > len("AML."):
-        return True
-    return tid.startswith("T") and len(tid) > 1 and tid[1].isdigit()
+    return bool(_ENTERPRISE_MITRE_RE.match(tid) or _ATLAS_MITRE_RE.match(tid))
 
 
 def normalize_mitre_techniques(value: Any) -> list[tuple[str, str]]:
