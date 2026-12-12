@@ -22,10 +22,16 @@ stride_gpt/                 # CLI package + shared library
 ├── agent/                  # agentic loop (CLI-only by design)
 │   ├── loop.py             # run_analysis, per-subsystem agent loop
 │   ├── planner.py          # phase 1 — classify app type, propose subsystems
+│   ├── quick.py            # /quick agent loop (no filesystem tools)
+│   ├── budget.py           # per-subsystem LLM-call default, run ceiling, plan approval
 │   ├── context.py          # context window management + compression
 │   ├── tools.py            # filesystem tools (read_file, grep, ..., list_references, load_reference)
+│   ├── evidence.py         # verify_evidence, snippet matching
+│   ├── errors.py           # error classification
 │   ├── progress.py         # Rich-based progress callbacks
-│   └── report.py           # markdown / JSON / SARIF rendering, save/load
+│   ├── persistence.py      # structured intermediates and checkpoints
+│   ├── html_report.py      # HTML rendering
+│   └── report.py           # markdown / JSON / SARIF rendering, HTML companion, save/load
 └── core/                   # shared between CLI and web
     ├── llm.py              # unified call_llm / call_llm_with_tools via litellm
     ├── schemas.py          # LLMConfig, AnalysisPlan, AnalysisReport, etc.
@@ -52,8 +58,8 @@ tests/                      # pytest, fixtures in conftest.py
 
 Three phases, all driven from `cli.py:analyze` (the subcommand) or `_handle_analyze` (the interactive `/analyze`):
 
-1. **Planning** (`agent/planner.py:create_plan`) — single LLM call. Scans the codebase, classifies the application type (`web` / `genai` / `agentic`), proposes 3–7 subsystems. User approves the plan interactively (or `--yes`).
-2. **Per-subsystem analysis** (`agent/loop.py:_analyze_subsystem`) — for each subsystem, a tool-using agent loop. The model reads files, greps, lists directories, and loads OWASP reference cards on demand, then emits a JSON finding. `--max-llm-calls` and `--max-tool-calls` cap each subsystem separately, not the run: every subsystem gets the same caps, and one that reaches a cap gets a final reporting round (`_grace_round`) and is recorded `budget_exhausted` instead of being skipped. There is no run-level token cap. The `Context window:` line printed at the start of `/analyze` is the worker model's context window, which only drives context compression (`agent/context.py:ContextManager`).
+1. **Planning** (`agent/planner.py:create_plan`) — single LLM call. Scans the codebase, classifies the application type (`web` / `genai` / `agentic`), proposes up to 7 subsystems (a small codebase may have only one or two). User approves the plan interactively (or `--yes`).
+2. **Per-subsystem analysis** (`agent/loop.py:_analyze_subsystem`) — for each subsystem, a tool-using agent loop. The model reads files, greps, lists directories, and loads OWASP reference cards on demand. It files each threat through the `report_threat` tool, whose cited evidence is checked by `verify_evidence` (`agent/evidence.py`), then calls `finish`. A plain-text JSON fallback still exists but is deprecated. `--max-llm-calls` and `--max-tool-calls` cap each subsystem separately, not the run: every subsystem gets the same caps, and one that reaches a cap gets a final reporting round (`_grace_round`) and is recorded `budget_exhausted` instead of being skipped. There is no run-level token cap. The `Context window:` line printed at the start of `/analyze` is the worker model's context window, which only drives context compression (`agent/context.py:ContextManager`).
 3. **Synthesis** (`agent/loop.py:_synthesize`) — one LLM call. Reviews all per-subsystem findings (threat ids and evidence included) and classifies each output as an **aggregation** (a systemic restatement linking to subsystem threats by `Related Threats` ids; rendered as a systemic observation, not counted, not in SARIF) or an **emergent** threat (cites evidence, checked by `verify_evidence`, counted like any threat). `classify_synthesis` enforces both rules.
 
 Reports auto-save under `~/.stride-gpt/reports/`, split by kind: `/analyze` runs land in `reports/analyze/<target>_<timestamp>.json` and `/quick` runs in `reports/quick/<name>_<timestamp>.json` (see `config.py:analyze_reports_dir` / `quick_reports_dir`). The `/reports` slash command lists and re-renders saved reports (`--quick` / `--all` switch which kind it shows).
