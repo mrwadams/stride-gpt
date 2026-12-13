@@ -658,6 +658,23 @@ class TestRenderHtml:
         # plan.target_path = "/tmp/test-app" → name "test-app"
         assert "test-app" in html
 
+    def test_affected_subsystems_given_as_one_string(self):
+        data = {
+            "subsystems": [],
+            "cross_cutting_threats": [{
+                "Threat Type": "Tampering", "Scenario": "s", "Potential Impact": "i",
+                "Affected Subsystems": "Auth API",
+            }],
+            "systemic_observations": [{
+                "Threat Type": "Spoofing", "Scenario": "o",
+                "Affected Subsystems": "Billing",
+            }],
+        }
+        html = render_html_from_json(data)
+        assert ">Auth API</span>" in html
+        assert ">Billing</span>" in html
+        assert ">A</span>" not in html
+
     def test_renders_stride_badges_for_threats(self, sample_report: AnalysisReport):
         html = render_html(sample_report)
         # Each threat should appear in a card; the Spoofing badge class is the

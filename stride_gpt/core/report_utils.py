@@ -172,9 +172,23 @@ def threat_table_row(
     if show_evidence:
         cells.append(_escape_md_cell(format_evidence_cell(threat)))
     if cross_cutting:
-        affected = threat.get("Affected Subsystems", [])
-        cells.append(_escape_md_cell(", ".join(str(a) for a in affected)))
+        cells.append(_escape_md_cell(", ".join(affected_subsystems(threat))))
     return "| " + " | ".join(cells) + " |"
+
+
+def affected_subsystems(item: dict[str, Any]) -> list[str]:
+    """The ``Affected Subsystems`` of a cross-cutting threat or observation.
+
+    The architect's value is kept as it came, so it can be one name instead
+    of a list, or null. A bare string is one subsystem, not a run of
+    characters, and anything else that isn't a list is none.
+    """
+    value = item.get("Affected Subsystems")
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if not isinstance(value, list):
+        return []
+    return [str(a) for a in value if a is not None]
 
 
 SYSTEMIC_OBSERVATIONS_NOTE = (
@@ -223,9 +237,9 @@ def systemic_observation_lines(
     ]
     if observation.get("Potential Impact"):
         lines.append(f"  - Impact: {_escape_md_cell(observation['Potential Impact'])}")
-    affected = observation.get("Affected Subsystems")
-    if isinstance(affected, list) and affected:
-        lines.append(f"  - Affects: {_escape_md_cell(', '.join(str(a) for a in affected))}")
+    affected = affected_subsystems(observation)
+    if affected:
+        lines.append(f"  - Affects: {_escape_md_cell(', '.join(affected))}")
     links = related_threat_labels(observation, subsystems)
     if links:
         rendered = "; ".join(

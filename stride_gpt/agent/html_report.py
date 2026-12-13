@@ -16,6 +16,7 @@ from typing import Any
 
 from stride_gpt.core.report_utils import (
     SYSTEMIC_OBSERVATIONS_NOTE,
+    affected_subsystems,
     evidence_items,
     evidence_location,
     mitre_url,
@@ -385,7 +386,7 @@ def _render_observation_card(
         rows.append(_dl_row("Observation", html.escape(str(observation["Scenario"]))))
     if observation.get("Potential Impact"):
         rows.append(_dl_row("Potential impact", html.escape(str(observation["Potential Impact"]))))
-    affected = observation.get("Affected Subsystems") or []
+    affected = affected_subsystems(observation)
     if affected:
         pills = "".join(
             f'<span class="{_PILL_BASE}">{html.escape(str(a))}</span> ' for a in affected
@@ -447,7 +448,7 @@ def _render_threat_card(threat: dict[str, Any], *, cross_cutting: bool) -> str:
     owasp_asi = threat.get("OWASP_ASI")
     insider = threat.get("INSIDER_CATEGORY")
     mitre = threat.get("MITRE_ATTACK")
-    affected = threat.get("Affected Subsystems") or []
+    affected = affected_subsystems(threat)
 
     badge_classes = _STRIDE_BADGE_CLASSES.get(threat_type, _DEFAULT_BADGE)
 
