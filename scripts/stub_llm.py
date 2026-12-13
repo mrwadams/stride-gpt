@@ -28,7 +28,8 @@ CLI: ``--worker-model openai/openai/stub --worker-api-key dummy
 ``openai/``, so a single one reaches litellm as a bare ``stub`` and fails.
 
 Web UI: choose LM Studio and enter ``http://127.0.0.1:8737`` with no ``/v1``.
-The model list comes from ``GET /v1/models``.
+Enter any API key: the field says optional, but left empty the model list
+fails with "Missing credentials". The list comes from ``GET /v1/models``.
 """
 
 from __future__ import annotations
