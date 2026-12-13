@@ -129,6 +129,12 @@ def _parse_dread_response(content: str) -> dict:
         }
 
 
+# Strings are matched first and kept, so the // in a URL inside a value is
+# not taken for the start of a comment. An unterminated string runs to the end
+# of its line, which keeps the scan linear on truncated output.
+_STRING_OR_LINE_COMMENT = re.compile(r'"(?:\\.|[^"\\\n])*"?|//[^\n]*')
+
+
 def _clean_json_content(content: str) -> str:
     if "```json" in content:
         content = re.sub(r"```json\s*", "", content)
@@ -136,5 +142,5 @@ def _clean_json_content(content: str) -> str:
     elif "```" in content:
         content = re.sub(r"```\s*", "", content)
     content = content.replace(",\n  ]", "\n  ]").replace(",\n]", "\n]")
-    content = re.sub(r"//.*?\n", "\n", content)
+    content = _STRING_OR_LINE_COMMENT.sub(lambda m: m[0] if m[0].startswith('"') else "", content)
     return content.strip()

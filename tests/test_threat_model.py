@@ -58,6 +58,19 @@ class TestParseThreatModelResponse:
         assert parsed.threat_model == []
         assert parsed.improvement_suggestions == []
 
+    def test_url_in_a_value_is_not_treated_as_a_comment(self):
+        content = (
+            '{\n'
+            '  "threat_model": [{"Threat Type": "Spoofing", '
+            '"Scenario": "Phishing page at https://evil.example/login", '
+            '"Potential Impact": "i"}],\n'
+            '  "improvement_suggestions": ["See https://owasp.org/"]\n'
+            '}'
+        )
+        parsed = _parse_threat_model_response(content)
+        assert parsed.threat_model[0]["Scenario"] == "Phishing page at https://evil.example/login"
+        assert parsed.improvement_suggestions == ["See https://owasp.org/"]
+
 
 class TestCleanJsonContent:
     def test_strips_json_fence(self):
@@ -69,6 +82,12 @@ class TestCleanJsonContent:
     def test_removes_line_comments(self):
         cleaned = _clean_json_content('{"a": 1} // a comment\n')
         assert "//" not in cleaned
+
+    def test_removes_comment_but_keeps_url_in_string(self):
+        import json
+
+        cleaned = _clean_json_content('{"a": "https://x.example/"} // a comment\n')
+        assert json.loads(cleaned) == {"a": "https://x.example/"}
 
     def test_repairs_trailing_comma_before_bracket(self):
         cleaned = _clean_json_content('{"x": [1,\n]}')
