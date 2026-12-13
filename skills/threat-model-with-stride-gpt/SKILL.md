@@ -167,7 +167,6 @@ threat. On `quick`, the architect makes the main threat-model call.
 | OpenAI-only key | `openai/gpt-6-sol` | `openai/gpt-6-astra` | Sol balances cost and capability for long agentic loops. Astra is the most capable OpenAI model and the architect makes few calls. |
 | Google-only key | `google/gemini-3.8-flash` | `google/gemini-3.1-pro-preview` | Flash is tuned for long-horizon agentic work and is cheap per call. Pro is Google's strongest reasoning model and has a 1M context for synthesis over every finding. |
 | Tight budget or first pass | `deepseek/deepseek-flash` | `--no-architect` | One cheap model for every call is enough to scope a repo. Planning and synthesis are weaker, so treat the result as a first pass and say so. |
-| Large codebase, worker hitting `context_overflow` | `google/gemini-3-flash-preview` | `anthropic/claude-opus-5-5` | A fast 1M-context worker holds more files per subsystem before it has to compress. Keep a strong architect, because synthesis has more findings to reconcile. |
 | Code must not leave the machine | An LM Studio model from the saved config (omit `--worker-model`) | `--no-architect` | Nothing reaches a hosted provider. Local models are weaker at tool calling, so expect more `parse_failed` and check `run_summary.status`. |
 | `quick` on a description | `anthropic/claude-haiku-5-5` | `anthropic/claude-opus-5-5` | On `quick` the architect does the judgment and the worker only handles fallback and retry calls, so the cheapest worker loses nothing. |
 
