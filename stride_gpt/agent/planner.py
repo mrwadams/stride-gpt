@@ -337,8 +337,8 @@ def _build_plan(data: dict, target_path: str) -> AnalysisPlan:
         Subsystem(
             name=s.get("name") or "Unnamed",
             description=s.get("description") or "",
-            key_files=s.get("key_files") or [],
-            focus_areas=s.get("focus_areas") or [],
+            key_files=_string_list(s.get("key_files")),
+            focus_areas=_string_list(s.get("focus_areas")),
         )
         for s in data.get("subsystems") or []
         if isinstance(s, dict)
@@ -357,6 +357,19 @@ def _build_plan(data: dict, target_path: str) -> AnalysisPlan:
             )
         ],
     )
+
+
+def _string_list(value: object) -> list[str]:
+    """A list-of-strings plan field, from whatever shape the model gave it.
+
+    A bare string is taken as the one entry and non-string entries are
+    dropped. Either used to fail the whole plan with a ValidationError.
+    """
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, str)]
 
 
 _APP_TYPE_LABELS = {
