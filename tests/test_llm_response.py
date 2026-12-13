@@ -1,9 +1,8 @@
 
 """Tests for the pure response-parsing helpers in stride_gpt.core.llm.
 
-extract_deepseek_reasoning and process_groq_response are deterministic string
-transforms with no external deps — they split reasoning from the answer and
-route a Groq/DeepSeek response to JSON, Mermaid, or raw text.
+extract_deepseek_reasoning is a deterministic string transform with no external
+deps — it splits <think> reasoning from the answer.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from stride_gpt.core.llm import (
     _call_litellm_with_tools,
     _parse_tool_arguments,
     extract_deepseek_reasoning,
-    process_groq_response,
 )
 from stride_gpt.core.schemas import LLMConfig
 
@@ -44,39 +42,6 @@ class TestExtractDeepseekReasoning:
     def test_reasoning_is_stripped(self):
         reasoning, _ = extract_deepseek_reasoning("<think>  padded  </think>answer")
         assert reasoning == "padded"
-
-
-class TestProcessGroqResponse:
-    def test_valid_json_is_parsed_to_dict(self):
-        reasoning, output = process_groq_response('{"a": 1}', "some-model", expect_json=True)
-        assert reasoning is None
-        assert output == {"a": 1}
-
-    def test_invalid_json_falls_back_to_raw_text(self):
-        reasoning, output = process_groq_response("not json", "some-model", expect_json=True)
-        assert reasoning is None
-        assert output == "not json"
-
-    def test_deepseek_model_extracts_reasoning_before_json(self):
-        text = '<think>reasoning</think>{"a": 1}'
-        reasoning, output = process_groq_response(
-            text, "deepseek-r1-distill-llama-70b", expect_json=True
-        )
-        assert reasoning == "reasoning"
-        assert output == {"a": 1}
-
-    def test_non_json_mermaid_response_is_extracted(self):
-        text = "```mermaid\ngraph TD\n  a-->b\n```"
-        reasoning, output = process_groq_response(text, "some-model", expect_json=False)
-        assert reasoning is None
-        assert output.startswith("graph")
-
-    def test_non_json_plain_text_passthrough(self):
-        reasoning, output = process_groq_response(
-            "just prose, no graph", "some-model", expect_json=False
-        )
-        assert reasoning is None
-        assert output == "just prose, no graph"
 
 
 class TestToolArgumentParsing:
