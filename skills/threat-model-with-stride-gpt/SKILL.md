@@ -90,9 +90,10 @@ For code-scanning upload, run with `-o out/report.sarif -f sarif` instead. The s
 To get SARIF from a run you already made, re-render the saved report with
 `stride-gpt reports <n> -f sarif -o out/report.sarif` instead of running again.
 
-A SARIF result points at the file and line range each verified evidence item matched. A threat
-with no verified evidence falls back to up to three of its subsystem's analysed files, with no
-line range, and has no location at all when the subsystem analysed no files.
+A SARIF result points at the file and line range each verified evidence item matched. A
+subsystem threat with no verified evidence falls back to up to three of its subsystem's analysed
+files, with no line range, and has no location at all when the subsystem analysed no files. A
+cross-cutting threat with no verified evidence has no location.
 
 Paths in the siblings are redacted to `./…` when they sit under the working directory and to
 `~/…` when they sit under `$HOME`. Any other path, such as a target under `/srv` or `/tmp`, is
@@ -111,8 +112,9 @@ Read `run_summary.status` in `<stem>.run.json` first.
 **A run with `run_summary.status: partial` is incomplete, even though the CLI exited 0.** Some
 subsystem crashed (`error`, see its `error_class`), returned nothing readable (`parse_failed`)
 or stopped without calling `finish` after recording some threats (`unfinished`), or synthesis
-failed (`synthesis_error_class` is set). Missing threats in those subsystems mean nothing was looked at,
-not that nothing was found.
+failed (`synthesis_error_class` is set). The threats listed for those subsystems are not the
+whole picture. An `unfinished` subsystem may have recorded some before it stopped, but a missing
+threat there means it wasn't looked for, not that it isn't there.
 
 When the status is `partial`:
 
