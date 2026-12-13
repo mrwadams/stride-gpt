@@ -5,11 +5,7 @@ from __future__ import annotations
 import json
 
 from stride_gpt.core.llm import call_llm
-from stride_gpt.core.mermaid_utils import (
-    clean_json_response,
-    clean_mermaid_syntax,
-    extract_mermaid_code,
-)
+from stride_gpt.core.mermaid_utils import clean_json_response, extract_mermaid_code
 from stride_gpt.core.prompts import (
     create_json_structure_prompt,
     create_reasoning_system_prompt,
@@ -18,10 +14,7 @@ from stride_gpt.core.schemas import LLMConfig, LLMResponse
 from stride_gpt.models import model_uses_completion_tokens
 
 __all__ = [
-    "clean_json_response",
-    "clean_mermaid_syntax",
     "convert_tree_to_mermaid",
-    "extract_mermaid_code",
     "generate_attack_tree",
 ]
 
@@ -126,8 +119,3 @@ def convert_tree_to_mermaid(tree_data):
 
     # Join lines with newlines
     return "\n".join(mermaid_lines)
-
-
-# clean_json_response, extract_mermaid_code, and clean_mermaid_syntax now
-# live in stride_gpt.core.mermaid_utils — re-exported above for callers that
-# still import them from this module.

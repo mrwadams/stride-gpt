@@ -8,7 +8,6 @@ import time
 
 import litellm
 
-from stride_gpt.core.mermaid_utils import extract_mermaid_code
 from stride_gpt.core.schemas import LLMConfig, LLMResponse, ToolCallResult
 from stride_gpt.models import (
     get_litellm_prefix,
@@ -457,7 +456,7 @@ def _call_litellm_with_image(
 
 
 # ---------------------------------------------------------------------------
-# Utility functions (moved from utils.py)
+# Response-parsing helpers
 # ---------------------------------------------------------------------------
 
 
@@ -474,30 +473,3 @@ def extract_deepseek_reasoning(response_text: str) -> tuple[str | None, str]:
         final_output = re.sub(think_pattern, "", response_text, flags=re.DOTALL).strip()
         return reasoning, final_output
     return None, response_text
-
-
-def process_groq_response(
-    response_text: str, model_name: str, expect_json: bool = True
-) -> tuple[str | None, str | dict]:
-    """Process a Groq API response, handling DeepSeek R1 reasoning extraction.
-
-    Returns:
-        Tuple of (reasoning, processed_output).
-    """
-    reasoning = None
-    final_output = response_text
-
-    if model_name == "deepseek-r1-distill-llama-70b":
-        reasoning, final_output = extract_deepseek_reasoning(response_text)
-
-    if expect_json:
-        try:
-            processed_output = _json.loads(final_output)
-        except _json.JSONDecodeError:
-            processed_output = final_output
-    elif "graph " in final_output:
-        processed_output = extract_mermaid_code(final_output)
-    else:
-        processed_output = final_output
-
-    return reasoning, processed_output

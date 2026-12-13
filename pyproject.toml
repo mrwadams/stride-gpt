@@ -164,7 +164,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # Unused imports in __init__.py
-"utils.py" = ["F401"]  # Backward-compatible re-exports
 # load_dotenv() must run before importing modules that read env at import time
 "stride_gpt/cli.py" = ["E402"]
 # Streamlit sets page config / sys.path before its imports
