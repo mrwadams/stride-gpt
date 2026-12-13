@@ -60,8 +60,11 @@ def _text_input(at: AppTest, label: str):
 
 
 @pytest.fixture
-def app(lm_studio):
+def app(lm_studio, monkeypatch):
     """The web UI with LM Studio selected and pointed at the recording server."""
+    # main.py loads the repo-root .env into os.environ, which would put a
+    # developer's real keys in the process for the rest of the session.
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
     at = AppTest.from_file(str(WEB_DIR / "main.py"), default_timeout=60)
     at.run()
     at.selectbox(key="model_provider").set_value("LM Studio Server").run()
