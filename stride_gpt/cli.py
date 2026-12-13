@@ -1469,6 +1469,12 @@ def _build_model_pair(
         worker_provider = saved["worker_provider_key"]
         worker_model_name = saved["worker_model"]
         worker_key = worker_api_key or get_api_key(saved, tier="worker")
+        # The saved endpoint and token limit belong to the saved worker model.
+        # A --worker-model on the command line uses its provider's defaults.
+        if worker_api_base is None:
+            worker_api_base = saved.get("worker_api_base")
+        if worker_max_tokens is None:
+            worker_max_tokens = saved.get("worker_max_tokens")
     else:
         console.print("[red]No --worker-model specified and no saved config. Run stride-gpt to set up.[/red]")
         raise typer.Exit(1)
@@ -1476,11 +1482,6 @@ def _build_model_pair(
     if not worker_key and worker_provider != "LM Studio Server":
         console.print(_no_worker_key_message(worker_provider))
         raise typer.Exit(1)
-
-    if worker_api_base is None and saved:
-        worker_api_base = saved.get("worker_api_base")
-    if worker_max_tokens is None and saved:
-        worker_max_tokens = saved.get("worker_max_tokens")
 
     worker = LLMConfig(
         provider=worker_provider,
