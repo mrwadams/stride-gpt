@@ -27,7 +27,7 @@ from github import Github, GithubException
 from github_url import parse_github_repo_url
 from mitigations import create_mitigations_prompt
 from openai import OpenAI
-from provider_keys import PROVIDER_API_KEY_STATE, resolve_active_llm_config
+from provider_keys import PROVIDER_API_KEY_STATE, lm_studio_api_key, resolve_active_llm_config
 from test_cases import create_test_cases_prompt
 from threat_model import create_threat_model_prompt, json_to_markdown
 
@@ -298,7 +298,7 @@ def render_guided_description_builder(*, wrap_in_expander=False):
 
 
 # Function to get available models from LM Studio Server
-def get_lm_studio_models(endpoint, api_key="not-needed"):
+def get_lm_studio_models(endpoint, api_key):
     try:
         client = OpenAI(base_url=f"{endpoint}/v1", api_key=api_key)
         models = client.models.list()
@@ -876,23 +876,25 @@ with st.sidebar:
             help="The URL of your LM Studio Server instance. Default is http://localhost:1234 for local installations.",
         )
 
-        lm_studio_api_key = st.text_input(
+        lm_studio_key_input = st.text_input(
             "Enter your LM Studio API key (optional):",
             value=st.session_state.get("lm_studio_api_key", ""),
             type="password",
+            key="lm_studio_api_key_input",
             help="Optional API key for LM Studio Server authentication. Leave empty if your server doesn't require authentication.",
         )
-        if lm_studio_api_key:
-            st.session_state["lm_studio_api_key"] = lm_studio_api_key
+        # A fixed widget key keeps the field's identity stable when the stored
+        # key changes, so clearing it takes effect on the first edit. The value
+        # is copied to lm_studio_api_key, which outlives the widget when the
+        # provider changes. Stored even when empty, so a cleared key is dropped.
+        st.session_state["lm_studio_api_key"] = lm_studio_key_input
 
         if lm_studio_endpoint:
             if not lm_studio_endpoint.startswith(("http://", "https://")):
                 st.error("Endpoint URL must start with http:// or https://")
             else:
                 st.session_state["lm_studio_endpoint"] = lm_studio_endpoint
-                available_models = get_lm_studio_models(
-                    lm_studio_endpoint, st.session_state.get("lm_studio_api_key", "")
-                )
+                available_models = get_lm_studio_models(lm_studio_endpoint, lm_studio_api_key())
 
         # Not assigned: the widget's `key` writes to st.session_state, and the
         # value is read back from there further down. The old local was dead --

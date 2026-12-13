@@ -29,6 +29,15 @@ PROVIDER_API_KEY_STATE: dict[str, str] = {
 }
 
 
+def lm_studio_api_key() -> str:
+    """The key LM Studio requests send: the sidebar's, or a placeholder when it is empty.
+
+    The OpenAI client refuses an empty key, and LM Studio ignores the key
+    unless the server has authentication turned on.
+    """
+    return st.session_state.get("lm_studio_api_key", "") or "not-needed"
+
+
 def resolve_active_llm_config(*, response_format="text"):
     """Build an LLMConfig for the provider/model/key currently in session state.
 
@@ -43,7 +52,7 @@ def resolve_active_llm_config(*, response_format="text"):
 
     api_base = None
     if provider == "LM Studio Server":
-        api_key = st.session_state.get("lm_studio_api_key", "") or "not-needed"
+        api_key = lm_studio_api_key()
         api_base = st.session_state.get("lm_studio_endpoint", "http://localhost:1234")
     else:
         state_key = PROVIDER_API_KEY_STATE.get(provider)
