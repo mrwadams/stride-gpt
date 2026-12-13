@@ -131,6 +131,42 @@ class TestBuildModelPair:
         assert pair.worker.api_key == "sk-worker"
         assert pair.architect is None
 
+    _SAVED_LM_STUDIO: ClassVar[dict] = {
+        "worker_provider_key": "LM Studio Server",
+        "worker_model": "local-model",
+        "worker_api_base": "http://localhost:1234/v1",
+        "worker_max_tokens": 2048,
+    }
+
+    def test_worker_model_flag_ignores_saved_endpoint_and_tokens(self, monkeypatch):
+        """A --worker-model for another provider must not reuse the saved
+        worker's api_base: the request (and its key) would go to that URL."""
+        monkeypatch.setattr(cli, "load_config", lambda: dict(self._SAVED_LM_STUDIO))
+        pair = cli._build_model_pair(
+            worker_model="anthropic/claude-x", worker_api_key="sk-worker"
+        )
+        assert pair.worker.provider == "Anthropic API"
+        assert pair.worker.api_base is None
+        assert pair.worker.max_tokens is None
+
+    def test_worker_model_flag_keeps_explicit_endpoint_and_tokens(self, monkeypatch):
+        monkeypatch.setattr(cli, "load_config", lambda: dict(self._SAVED_LM_STUDIO))
+        pair = cli._build_model_pair(
+            worker_model="openai/gpt-x",
+            worker_api_key="sk-worker",
+            worker_api_base="http://proxy.example/v1",
+            worker_max_tokens=4096,
+        )
+        assert pair.worker.api_base == "http://proxy.example/v1"
+        assert pair.worker.max_tokens == 4096
+
+    def test_saved_worker_keeps_saved_endpoint_and_tokens(self, monkeypatch):
+        monkeypatch.setattr(cli, "load_config", lambda: dict(self._SAVED_LM_STUDIO))
+        pair = cli._build_model_pair()
+        assert pair.worker.provider == "LM Studio Server"
+        assert pair.worker.api_base == "http://localhost:1234/v1"
+        assert pair.worker.max_tokens == 2048
+
     def test_lm_studio_worker_allowed_without_key(self, monkeypatch):
         """LM Studio is a local server, so a missing API key must NOT exit —
         the worker is built from saved config with an empty key."""
