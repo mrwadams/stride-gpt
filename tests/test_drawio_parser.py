@@ -89,6 +89,63 @@ class TestWrapperHandling:
         assert result == {"components": [], "connections": [], "trust_boundaries": []}
 
 
+# A shape that carries custom data (Edit Data, a link, a tooltip, a C4 shape)
+# is saved wrapped in an <object> or <UserObject> element. draw.io moves the
+# cell's id onto the wrapper and keeps the label in its `label` attribute, so
+# the inner <mxCell> has neither.
+WRAPPED_XML = """<mxGraphModel><root>
+  <mxCell id="0"/><mxCell id="1" parent="0"/>
+  <object label="Trusted zone" owner="ops" id="z">
+    <mxCell vertex="1" parent="1" style="swimlane;"><mxGeometry/></mxCell>
+  </object>
+  <UserObject label="Web App" link="https://example.com" id="w">
+    <mxCell vertex="1" parent="z" style="rounded=1;"><mxGeometry/></mxCell>
+  </UserObject>
+  <object placeholders="1" c4Name="Orders DB" c4Type="Container" label="%c4Name% [%c4Type%]" id="d">
+    <mxCell vertex="1" parent="z" style="shape=cylinder;"><mxGeometry/></mxCell>
+  </object>
+  <mxCell id="u" value="User" vertex="1" parent="1" style="ellipse;"><mxGeometry/></mxCell>
+  <mxCell id="e" value="SQL" edge="1" source="w" target="d" parent="1"><mxGeometry/></mxCell>
+  <object label="HTTPS" id="h">
+    <mxCell edge="1" source="u" target="w" parent="1"><mxGeometry/></mxCell>
+  </object>
+</root></mxGraphModel>"""
+
+
+class TestObjectWrappedCells:
+    def test_wrapped_vertices_are_components_with_their_labels(self):
+        result = parse_drawio_xml(WRAPPED_XML)
+        assert {(c["id"], c["label"], c["group"]) for c in result["components"]} == {
+            ("z", "Trusted zone", None),
+            ("w", "Web App", "Trusted zone"),
+            ("d", "Orders DB [Container]", "Trusted zone"),
+            ("u", "User", None),
+        }
+
+    def test_edges_resolve_wrapped_endpoints_to_labels(self):
+        result = parse_drawio_xml(WRAPPED_XML)
+        assert result["connections"] == [
+            {"label": "SQL", "from": "Web App", "to": "Orders DB [Container]"},
+            {"label": "HTTPS", "from": "User", "to": "Web App"},
+        ]
+
+    def test_wrapped_group_is_a_trust_boundary_with_its_members(self):
+        result = parse_drawio_xml(WRAPPED_XML)
+        assert result["trust_boundaries"] == [
+            {"name": "Trusted zone", "members": ["Web App", "Orders DB [Container]"]}
+        ]
+
+    def test_placeholders_are_left_alone_unless_enabled(self):
+        xml = WRAPPED_XML.replace('placeholders="1" ', "")
+        labels = {c["label"] for c in parse_drawio_xml(xml)["components"]}
+        assert "%c4Name% [%c4Type%]" in labels
+
+    def test_placeholder_without_a_matching_attribute_is_kept(self):
+        xml = WRAPPED_XML.replace("[%c4Type%]", "[%c4Technology%]")
+        labels = {c["label"] for c in parse_drawio_xml(xml)["components"]}
+        assert "Orders DB [%c4Technology%]" in labels
+
+
 class TestMalformedAndMaliciousInput:
     def test_empty_string_returns_empty_structures(self):
         assert parse_drawio_xml("") == {

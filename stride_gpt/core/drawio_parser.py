@@ -6,10 +6,30 @@ always returns raw XML so this is fine in practice.
 """
 from __future__ import annotations
 
-from xml.etree.ElementTree import ParseError
+import re
+from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as _safe_fromstring
+
+# draw.io saves a cell that carries custom data (Edit Data, a link, a tooltip,
+# C4 shapes) inside one of these wrappers, and moves the cell's id and label
+# onto the wrapper, so the inner <mxCell> has neither.
+_WRAPPER_TAGS = ("object", "UserObject")
+_PLACEHOLDER_RE = re.compile(r"%([^%\s]+)%")
+
+
+def _wrapper_label(wrapper: Element) -> str:
+    """The label draw.io shows for a wrapped cell.
+
+    With ``placeholders="1"``, each ``%attr%`` in the label stands for the
+    wrapper's ``attr`` attribute (C4 shapes are labelled ``%c4Name%``). A
+    placeholder with no matching attribute is left as it is.
+    """
+    label = wrapper.get("label") or ""
+    if wrapper.get("placeholders") == "1":
+        label = _PLACEHOLDER_RE.sub(lambda m: wrapper.get(m.group(1), m.group(0)), label)
+    return label
 
 
 def parse_drawio_xml(xml: str) -> dict:
@@ -36,14 +56,24 @@ def parse_drawio_xml(xml: str) -> dict:
         return {"components": [], "connections": [], "trust_boundaries": []}
 
     cells = graph_model.findall(".//mxCell")
+    wrappers = {
+        cell: wrapper
+        for wrapper in graph_model.iter()
+        if wrapper.tag in _WRAPPER_TAGS
+        for cell in wrapper.findall("mxCell")
+    }
 
     # Build id → (label, parent, style) lookup
+    cell_ids: dict[Element, str] = {}
+    cell_labels: dict[Element, str] = {}
     id_label: dict[str, str] = {}
     id_parent: dict[str, str] = {}
     id_style: dict[str, str] = {}
     for c in cells:
-        cid = c.get("id", "")
-        id_label[cid] = (c.get("value") or "").strip()
+        wrapper = wrappers.get(c)
+        cid = cell_ids[c] = (c if wrapper is None else wrapper).get("id", "")
+        label = c.get("value") if wrapper is None else _wrapper_label(wrapper)
+        id_label[cid] = cell_labels[c] = (label or "").strip()
         id_parent[cid] = c.get("parent", "")
         id_style[cid] = (c.get("style") or "").lower()
 
@@ -64,7 +94,7 @@ def parse_drawio_xml(xml: str) -> dict:
     # Components: labeled vertices that are not root/default-layer cells.
     components = []
     for c in cells:
-        cid = c.get("id", "")
+        cid = cell_ids[c]
         if cid in ("0", "1") or c.get("vertex") != "1":
             continue
         label = id_label.get(cid, "")
@@ -89,7 +119,7 @@ def parse_drawio_xml(xml: str) -> dict:
         tgt = id_label.get(tgt_id, tgt_id) or tgt_id
         if src and tgt:
             connections.append({
-                "label": (c.get("value") or "").strip(),
+                "label": cell_labels[c],
                 "from": src,
                 "to": tgt,
             })
@@ -101,11 +131,11 @@ def parse_drawio_xml(xml: str) -> dict:
         if not name:
             continue
         members = [
-            id_label[c.get("id", "")]
+            id_label[cell_ids[c]]
             for c in cells
             if c.get("parent") == gid
             and c.get("vertex") == "1"
-            and id_label.get(c.get("id", ""), "").strip()
+            and id_label.get(cell_ids[c], "").strip()
         ]
         trust_boundaries.append({"name": name, "members": members})
 
