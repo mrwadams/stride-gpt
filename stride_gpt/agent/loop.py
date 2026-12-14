@@ -734,11 +734,6 @@ class _SubsystemRun:
                 "Error: report_threat requires a non-empty 'scenario'. "
                 "Nothing was recorded."
             ), None
-        if len(self.threats) >= MAX_THREATS_PER_SUBSYSTEM:
-            return (
-                f"Error: the per-subsystem limit of {MAX_THREATS_PER_SUBSYSTEM} threats "
-                "has been reached. Call finish now."
-            ), None
 
         threat_type = str(_threat_arg(args, "threat_type") or "Unknown")
         # Compression summarises away the model's own report_threat turns, so
@@ -752,6 +747,13 @@ class _SubsystemRun:
             return (
                 "This threat is already recorded; no duplicate was added. "
                 "Report a different threat or call finish."
+            ), None
+        # After the correction branch, so a threat filed at the limit can
+        # still have its evidence replaced.
+        if len(self.threats) >= MAX_THREATS_PER_SUBSYSTEM:
+            return (
+                f"Error: the per-subsystem limit of {MAX_THREATS_PER_SUBSYSTEM} threats "
+                "has been reached. Call finish now."
             ), None
         self._seen.add(signature)
 

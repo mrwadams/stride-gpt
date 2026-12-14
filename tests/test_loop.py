@@ -1143,6 +1143,22 @@ class TestEvidenceCorrection:
         (threat,) = threats
         assert threat["evidence"][0]["snippet"] == "still not an object"
 
+    def test_a_correction_is_accepted_at_the_threat_limit(
+        self, model_pair, sandbox_dir, monkeypatch
+    ):
+        import stride_gpt.agent.loop as loop
+
+        monkeypatch.setattr(loop, "MAX_THREATS_PER_SUBSYSTEM", 1)
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=["not an object"]),
+            _report("r2", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert results["r2"].startswith("Updated the evidence on threat #1.")
+        (threat,) = threats
+        assert threat["evidence"][0]["verified"] is True
+
     def test_a_snippet_not_found_is_not_correctable(self, model_pair, sandbox_dir):
         threats, results = self._run(
             model_pair, sandbox_dir,
