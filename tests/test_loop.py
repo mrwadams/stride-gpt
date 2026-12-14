@@ -1094,6 +1094,68 @@ class TestMalformedEvidence:
         assert unparseable.get("locations", []) == []
 
 
+_GOOD_EVIDENCE = {"path": "src/auth.py", "snippet": _AUTH_SNIPPET}
+
+
+class TestEvidenceCorrection:
+    """A threat whose evidence had the wrong shape can be reported again once,
+    and the repeat replaces its evidence instead of being dropped."""
+
+
+    def _run(self, model_pair, sandbox_dir, *reports: ToolCallResult):
+        """One report per turn, then finish; return the threats and every tool result."""
+        steps = [_tool_turn(r) for r in reports] + [_tool_turn(_finish("f"))]
+        fake, _, finding = _run_subsystem(model_pair, sandbox_dir, steps)
+        results = {
+            m["tool_call_id"]: m["content"]
+            for m in _last_tools_messages(fake) if m["role"] == "tool"
+        }
+        return finding.threats, results
+
+    def test_a_shape_error_invites_a_resend_that_replaces_the_evidence(
+        self, model_pair, sandbox_dir
+    ):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence="src/auth.py: def login(user, password):"),
+            _report("r2", impact="Something else", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert "Report this threat again" in results["r1"]
+        assert "Do not re-report" not in results["r1"]
+        (threat,) = threats
+        assert threat["Potential Impact"] == "Takeover"
+        (item,) = threat["evidence"]
+        assert (item["path"], item["verified"]) == ("src/auth.py", True)
+        assert results["r2"].startswith("Updated the evidence on threat #1.")
+        assert "src/auth.py lines 1-2 verified" in results["r2"]
+
+    def test_only_one_correction_per_threat(self, model_pair, sandbox_dir):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=["not an object"]),
+            _report("r2", evidence=["still not an object"]),
+            _report("r3", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert "Do not re-report" in results["r2"]
+        assert "already recorded" in results["r3"]
+        (threat,) = threats
+        assert threat["evidence"][0]["snippet"] == "still not an object"
+
+    def test_a_snippet_not_found_is_not_correctable(self, model_pair, sandbox_dir):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=[{"path": "app.py", "snippet": "not in the file"}]),
+            _report("r2", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert "Do not re-report" in results["r1"]
+        assert "already recorded" in results["r2"]
+        (threat,) = threats
+        assert threat["evidence"][0]["verified"] is False
+
+
 class TestSubsystemFailure:
     def test_threats_already_reported_survive_a_crash(self, model_pair, sandbox_dir):
         """A rate limit on turn 3 must not discard what turns 1-2 filed.

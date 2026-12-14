@@ -24,7 +24,7 @@ Every threat that comes from code you read must carry `evidence`: one to three i
 - Indentation, whitespace and dropped comment lines are tolerated. Retyped, paraphrased or reconstructed code is not, and will be recorded as unverified.
 - For a threat about something *missing* — no authentication on any route, no rate limiting anywhere — pass an empty `evidence` array, or cite the code where the control should have been.
 
-The tool result tells you which snippets were verified. An unverified snippet does not lose the threat: it is kept and flagged, so do not re-report a threat you have already reported.
+The tool result tells you which snippets were verified. An unverified snippet does not lose the threat: it is kept and flagged, so do not re-report a threat you have already reported, unless the tool result asks you to resend its evidence.
 
 When you have reported every threat you found, call `finish` with your `improvement_suggestions`. You do not need to list the files you analysed — that is recorded from the files you actually read.
 

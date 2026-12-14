@@ -644,6 +644,9 @@ class _SubsystemRun:
         self.grace_ran = False
         self.lost_text = False
         self._seen: set[tuple[str, str]] = set()
+        # Threats whose evidence was malformed, by signature, mapped to their
+        # index in self.threats. A repeat report replaces that evidence once.
+        self._correctable: dict[tuple[str, str], int] = {}
         self._cache: dict[str, str] = {}
 
     def clear_tool_cache(self) -> None:
@@ -711,7 +714,7 @@ class _SubsystemRun:
         self.tool_calls += 1
 
         verified = sum(1 for c in checks if c.verified)
-        brief = f"type={self.threats[-1]['Threat Type']!r}"
+        brief = f"type={str(_threat_arg(tc.arguments, 'threat_type') or 'Unknown')!r}"
         if checks:
             brief += f", evidence={verified}/{len(checks)} verified"
         self.progress.tool_call("report_threat", brief, cached=False)
@@ -743,6 +746,9 @@ class _SubsystemRun:
         # cheaper and more reliable than trying to preserve those turns.
         signature = (threat_type.lower(), " ".join(scenario.lower().split())[:200])
         if signature in self._seen:
+            index = self._correctable.pop(signature, None)
+            if index is not None:
+                return self._correct_evidence(index, args.get("evidence"))
             return (
                 "This threat is already recorded; no duplicate was added. "
                 "Report a different threat or call finish."
@@ -768,8 +774,25 @@ class _SubsystemRun:
         if checks:
             threat["evidence"] = [c.to_dict() for c in checks]
         self.threats.append(threat)
+        if any(c.malformed for c in checks):
+            self._correctable[signature] = len(self.threats) - 1
         return (
             f"Recorded threat #{len(self.threats)} ({threat_type}). "
+            + summarise_checks(checks, ignored=ignored_evidence(raw_evidence), resend=True)
+        ), checks
+
+    def _correct_evidence(
+        self, index: int, raw_evidence: Any
+    ) -> tuple[str, list[EvidenceCheck]]:
+        """Replace a recorded threat's evidence. Every other field stays as first reported."""
+        checks = verify_evidence(self.target_path, raw_evidence)
+        threat = self.threats[index]
+        if checks:
+            threat["evidence"] = [c.to_dict() for c in checks]
+        else:
+            threat.pop("evidence", None)
+        return (
+            f"Updated the evidence on threat #{index + 1}. "
             + summarise_checks(checks, ignored=ignored_evidence(raw_evidence))
         ), checks
 

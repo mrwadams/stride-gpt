@@ -81,6 +81,9 @@ class EvidenceCheck:
     end_line: int | None = None  # 1-based inclusive, only when verified
     occurrences: int = 0  # >1 means the snippet appears more than once
     reason: str | None = None  # model-facing failure text, only when unverified
+    # The item wasn't a {path, snippet} object, so the model can fix it by
+    # resending. Not serialised: the report only needs the reason.
+    malformed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise for the threat dict, omitting fields that don't apply."""
@@ -141,6 +144,7 @@ def verify_evidence(
                     snippet=snippet if isinstance(snippet, str) else "",
                     verified=False,
                     reason="evidence needs a 'path' string and a 'snippet' string",
+                    malformed=True,
                 )
             )
             continue
@@ -178,7 +182,13 @@ def _evidence_items(raw: Any) -> list[Any] | None:
 
 def _malformed(value: Any, reason: str) -> EvidenceCheck:
     """An unverified item holding whatever the model sent, as text."""
-    return _unverified("", str(value)[:MAX_SNIPPET_CHARS], reason)
+    return EvidenceCheck(
+        path="",
+        snippet=str(value)[:MAX_SNIPPET_CHARS],
+        verified=False,
+        reason=reason,
+        malformed=True,
+    )
 
 
 def verify_one(root: Path, path: str, snippet: str) -> EvidenceCheck:
@@ -245,10 +255,14 @@ def verify_one(root: Path, path: str, snippet: str) -> EvidenceCheck:
     )
 
 
-def summarise_checks(checks: Sequence[EvidenceCheck], *, ignored: int = 0) -> str:
+def summarise_checks(
+    checks: Sequence[EvidenceCheck], *, ignored: int = 0, resend: bool = False
+) -> str:
     """Describe the verification outcome for the model, as the tool result.
 
     ``ignored`` is the count from ``ignored_evidence``, items past the cap.
+    ``resend`` offers the model one chance to replace malformed evidence by
+    reporting the threat again; the caller decides whether it still has it.
     """
     if not checks:
         return (
@@ -268,7 +282,13 @@ def summarise_checks(checks: Sequence[EvidenceCheck], *, ignored: int = 0) -> st
         else:
             parts.append(f"{check.path or '(no path)'} NOT verified — {check.reason}")
     summary = "Evidence: " + "; ".join(parts) + "."
-    if any(not c.verified for c in checks):
+    if resend and any(c.malformed for c in checks):
+        summary += (
+            " The threat has been kept. Report this threat again with the same "
+            "threat_type and scenario, and evidence as a list of {path, snippet} "
+            "objects, to replace its evidence. This works once."
+        )
+    elif any(not c.verified for c in checks):
         summary += (
             " The threat has been kept and will be reported as unverified. "
             "Do not re-report this threat."
