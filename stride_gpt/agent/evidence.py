@@ -29,7 +29,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from stride_gpt.agent.tools import resolve_safe_path
+from stride_gpt.agent.tools import MAX_EVIDENCE_ITEMS, resolve_safe_path
 
 # A snippet is meant to be the few lines where the weakness lives. Past these
 # bounds we refuse rather than truncate-then-match: a partial match reports a
@@ -113,26 +113,24 @@ def normalise_path(value: Any) -> str:
     return text.lstrip("/")
 
 
-def verify_evidence(root: Path, raw: Any, *, max_items: int = 5) -> list[EvidenceCheck]:
+def verify_evidence(
+    root: Path, raw: Any, *, max_items: int = MAX_EVIDENCE_ITEMS
+) -> list[EvidenceCheck]:
     """Check every evidence item the model supplied. Never raises.
 
     ``raw`` is whatever arrived in the tool arguments: a list of dicts if the
     model followed the schema, a JSON-encoded string if it double-encoded, or
-    anything at all if it didn't.
+    anything at all if it didn't. Anything in the wrong shape is kept as an
+    unverified item, so the threat still shows what the model cited.
     """
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return []
-    if isinstance(raw, dict):
-        raw = [raw]
-    if not isinstance(raw, list):
-        return []
+    items = _evidence_items(raw)
+    if items is None:
+        return [_malformed(raw, "evidence must be a list of {path, snippet} objects")]
 
     checks: list[EvidenceCheck] = []
-    for item in raw[:max_items]:
+    for item in items[:max_items]:
         if not isinstance(item, dict):
+            checks.append(_malformed(item, "evidence must be a {path, snippet} object"))
             continue
         path = item.get("path")
         snippet = item.get("snippet")
@@ -148,6 +146,39 @@ def verify_evidence(root: Path, raw: Any, *, max_items: int = 5) -> list[Evidenc
             continue
         checks.append(verify_one(root, path, snippet))
     return checks
+
+
+def ignored_evidence(raw: Any) -> int:
+    """How many evidence items ``verify_evidence`` skipped for being past the cap."""
+    items = _evidence_items(raw)
+    return max(0, len(items) - MAX_EVIDENCE_ITEMS) if items is not None else 0
+
+
+def _evidence_items(raw: Any) -> list[Any] | None:
+    """The items in ``raw``, or ``None`` when it isn't a list of anything.
+
+    Missing evidence, ``null`` and an empty string are an empty list: the model
+    cited nothing, which is allowed.
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+        if raw is None:
+            return []
+    if isinstance(raw, dict):
+        return [raw]
+    if isinstance(raw, list):
+        return raw
+    return None
+
+
+def _malformed(value: Any, reason: str) -> EvidenceCheck:
+    """An unverified item holding whatever the model sent, as text."""
+    return _unverified("", str(value)[:MAX_SNIPPET_CHARS], reason)
 
 
 def verify_one(root: Path, path: str, snippet: str) -> EvidenceCheck:
@@ -214,8 +245,11 @@ def verify_one(root: Path, path: str, snippet: str) -> EvidenceCheck:
     )
 
 
-def summarise_checks(checks: Sequence[EvidenceCheck]) -> str:
-    """Describe the verification outcome for the model, as the tool result."""
+def summarise_checks(checks: Sequence[EvidenceCheck], *, ignored: int = 0) -> str:
+    """Describe the verification outcome for the model, as the tool result.
+
+    ``ignored`` is the count from ``ignored_evidence``, items past the cap.
+    """
     if not checks:
         return (
             "No evidence was supplied. Prefer citing a snippet whenever the threat "
@@ -232,12 +266,18 @@ def summarise_checks(checks: Sequence[EvidenceCheck]) -> str:
             extra = f" ({check.occurrences} occurrences)" if check.occurrences > 1 else ""
             parts.append(f"{check.path} {where} verified{extra}")
         else:
-            parts.append(f"{check.path} NOT verified — {check.reason}")
+            parts.append(f"{check.path or '(no path)'} NOT verified — {check.reason}")
     summary = "Evidence: " + "; ".join(parts) + "."
     if any(not c.verified for c in checks):
         summary += (
             " The threat has been kept and will be reported as unverified. "
             "Do not re-report this threat."
+        )
+    if ignored:
+        items = "item was" if ignored == 1 else "items were"
+        summary += (
+            f" {ignored} evidence {items} ignored for being past the limit of "
+            f"{MAX_EVIDENCE_ITEMS}."
         )
     return summary
 

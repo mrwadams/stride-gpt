@@ -24,6 +24,10 @@ MAX_GREP_RESULTS = 20
 MAX_SEARCH_RESULTS = 50
 MAX_DIR_ENTRIES = 200
 
+# Evidence items checked per threat. The report_threat schema advertises it,
+# and verify_evidence enforces it for a model that sends more anyway.
+MAX_EVIDENCE_ITEMS = 5
+
 # Caps for LLM-supplied grep patterns. The agent only needs short, common
 # patterns; anything longer is much more likely to be a ReDoS attempt than a
 # legitimate search. Per-line truncation bounds input so simple polynomial
@@ -607,7 +611,7 @@ REPORTING_TOOLS: list[dict[str, Any]] = [
                     },
                     "evidence": {
                         "type": "array",
-                        "maxItems": 5,
+                        "maxItems": MAX_EVIDENCE_ITEMS,
                         "description": (
                             "Code that demonstrates the threat. Copy the lines verbatim "
                             "from read_file output WITHOUT the leading line number and "

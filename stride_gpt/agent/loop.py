@@ -15,6 +15,7 @@ from stride_gpt.agent.context import ContextManager
 from stride_gpt.agent.errors import classify_error
 from stride_gpt.agent.evidence import (
     EvidenceCheck,
+    ignored_evidence,
     normalise_path,
     summarise_checks,
     verify_evidence,
@@ -760,7 +761,8 @@ class _SubsystemRun:
             if value not in (None, "", []):
                 threat[field] = value
 
-        checks = verify_evidence(self.target_path, args.get("evidence"))
+        raw_evidence = args.get("evidence")
+        checks = verify_evidence(self.target_path, raw_evidence)
         # Omitted rather than empty, so a threat with no evidence is the same
         # dict shape it was before this existed.
         if checks:
@@ -768,7 +770,7 @@ class _SubsystemRun:
         self.threats.append(threat)
         return (
             f"Recorded threat #{len(self.threats)} ({threat_type}). "
-            + summarise_checks(checks)
+            + summarise_checks(checks, ignored=ignored_evidence(raw_evidence))
         ), checks
 
     def _handle_exploration(self, tc: ToolCallResult) -> str:

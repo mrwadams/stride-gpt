@@ -275,8 +275,8 @@ class TestVerifyEvidence:
     def test_single_dict_is_accepted(self, sandbox_dir):
         assert len(verify_evidence(sandbox_dir, {"path": AUTH, "snippet": AUTH_BODY})) == 1
 
-    @pytest.mark.parametrize("raw", [None, "not json", 42, [], [None, 7]])
-    def test_junk_yields_no_checks(self, sandbox_dir, raw):
+    @pytest.mark.parametrize("raw", [None, "", "null", [], "[]"])
+    def test_absent_evidence_yields_no_checks(self, sandbox_dir, raw):
         assert verify_evidence(sandbox_dir, raw) == []
 
     def test_item_missing_a_field(self, sandbox_dir):

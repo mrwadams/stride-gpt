@@ -241,7 +241,8 @@ def render_json(report: AnalysisReport) -> dict[str, Any]:
 # length so a 50 KB LLM hallucination can't bloat an upload.
 _SARIF_MESSAGE_MAX = 5000
 
-# Evidence is capped at 5 items per threat, but saved reports predate that.
+# Evidence is capped at MAX_EVIDENCE_ITEMS (agent/tools.py) per threat, but
+# saved reports predate that.
 _SARIF_MAX_LOCATIONS = 10
 
 
