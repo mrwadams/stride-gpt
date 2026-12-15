@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class LLMConfig(BaseModel):
@@ -18,6 +19,27 @@ class LLMConfig(BaseModel):
     timeout: int | None = None  # Request timeout in seconds
     max_tokens: int | None = None  # Override default max tokens
     response_format: str | dict = "text"  # "text", "json", or a JSON schema dict
+
+    @field_validator("api_base")
+    @classmethod
+    def _validate_api_base(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        parsed = urlparse(stripped)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError("api_base must use the http or https scheme.")
+        if not parsed.hostname:
+            raise ValueError("api_base must include a valid hostname.")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("api_base must not include embedded credentials.")
+        try:
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("api_base has an invalid port.") from exc
+        return stripped
 
 
 @dataclass
