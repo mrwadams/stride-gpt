@@ -788,11 +788,12 @@ class _SubsystemRun:
     ) -> tuple[str, list[EvidenceCheck]]:
         """Replace a recorded threat's evidence. Every other field stays as first reported."""
         checks = verify_evidence(self.target_path, raw_evidence)
-        threat = self.threats[index]
-        if checks:
-            threat["evidence"] = [c.to_dict() for c in checks]
-        else:
-            threat.pop("evidence", None)
+        if not checks:
+            return (
+                f"Threat #{index + 1} is already recorded. The resend carried no "
+                "evidence, so its evidence is unchanged."
+            ), checks
+        self.threats[index]["evidence"] = [c.to_dict() for c in checks]
         return (
             f"Updated the evidence on threat #{index + 1}. "
             + summarise_checks(checks, ignored=ignored_evidence(raw_evidence))

@@ -1157,6 +1157,20 @@ class TestEvidenceCorrection:
         (threat,) = threats
         assert threat["evidence"][0]["verified"] is True
 
+    @pytest.mark.parametrize("empty", [[], None])
+    def test_a_resend_without_evidence_keeps_the_evidence(
+        self, model_pair, sandbox_dir, empty
+    ):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=["not an object"]),
+            _report("r2", evidence=empty),
+        )
+
+        assert "unchanged" in results["r2"]
+        (threat,) = threats
+        assert threat["evidence"][0]["snippet"] == "not an object"
+
     def test_a_snippet_not_found_is_not_correctable(self, model_pair, sandbox_dir):
         threats, results = self._run(
             model_pair, sandbox_dir,
