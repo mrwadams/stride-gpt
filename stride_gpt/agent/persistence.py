@@ -488,7 +488,7 @@ def write_intermediates(
         redacted_findings = [_redact_finding(f) for f in findings]
         findings_payload = {
             "findings": [f.model_dump() for f in redacted_findings],
-            "cross_cutting_threats": list(cross_cutting or []),
+            "cross_cutting_threats": [_redact_threat(t) for t in cross_cutting or []],
             "systemic_observations": list(systemic_observations or []),
             "data_flow_diagram": data_flow_diagram,
         }
