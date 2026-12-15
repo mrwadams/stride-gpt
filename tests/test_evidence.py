@@ -207,6 +207,48 @@ class TestRefuses:
         assert not check.verified
         assert "denied" in check.reason
 
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            ".env",
+            ".env.local",
+            ".env.production",
+            ".ENV",
+            "server.key",
+            "cert.pem",
+            "id_rsa",
+            ".npmrc",
+            ".netrc",
+        ],
+    )
+    def test_sensitive_files_rejected(self, sandbox_dir, filename):
+        """Citations targeting sensitive secret/key files must never verify."""
+        secret_line = "API_KEY=super-secret-live-token"
+        (sandbox_dir / filename).write_text(f"{secret_line}\n")
+        check = verify_one(sandbox_dir, filename, secret_line)
+        assert not check.verified
+        assert check.start_line is None
+        assert "sensitive" in check.reason
+        assert "denied" in check.reason
+
+    def test_symlink_to_sensitive_file_rejected(self, sandbox_dir):
+        secret_line = "API_KEY=super-secret-live-token"
+        (sandbox_dir / ".env").write_text(f"{secret_line}\n")
+        (sandbox_dir / "notes.txt").symlink_to(sandbox_dir / ".env")
+        check = verify_one(sandbox_dir, "notes.txt", secret_line)
+        assert not check.verified
+        assert "sensitive" in check.reason
+
+    @pytest.mark.parametrize(
+        "filename",
+        [".env.example", ".env.sample", ".env.template", "id_rsa.pub"],
+    )
+    def test_safe_env_templates_and_public_keys_verified(self, sandbox_dir, filename):
+        line = "API_KEY=your-key-here"
+        (sandbox_dir / filename).write_text(f"{line}\n")
+        check = verify_one(sandbox_dir, filename, line)
+        assert (check.verified, check.start_line, check.end_line) == (True, 1, 1)
+
     def test_missing_file(self, sandbox_dir):
         check = verify_one(sandbox_dir, "nope.py", "x = 1")
         assert (check.verified, check.reason) == (False, "not a file in the analysed codebase")

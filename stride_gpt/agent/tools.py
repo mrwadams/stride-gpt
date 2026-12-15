@@ -58,6 +58,62 @@ SKIP_DIRS = VCS_METADATA_DIRS | {
     ".terraform", ".gradle", "target",
 }
 
+# Sensitive files that commonly hold live credentials, private keys, or secrets
+# and must never be read, searched, or embedded into reports/checkpoints.
+SAFE_ENV_TEMPLATES: frozenset[str] = frozenset({
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    ".env.defaults",
+})
+
+SENSITIVE_EXACT_NAMES: frozenset[str] = frozenset({
+    # SSH private keys
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    # Credential dotfiles
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".htpasswd",
+    ".pgpass",
+    ".my.cnf",
+})
+
+SENSITIVE_EXTENSIONS: tuple[str, ...] = (
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+)
+
+
+def is_sensitive_file(name: str) -> bool:
+    """Return True if ``name`` is a sensitive credential, secret, or private-key file.
+
+    Matching is case-insensitive via ``casefold()`` so case-insensitive
+    filesystems (macOS, Windows) cannot bypass the check with names like
+    ``.ENV`` or ``SERVER.KEY``. Safe env templates (``.env.example``,
+    ``.env.sample``, ``.env.template``, ``.env.dist``, ``.env.defaults``) and
+    SSH public keys (``*.pub``) are explicitly allowed.
+    """
+    folded = name.casefold()
+    if not folded or folded in SAFE_ENV_TEMPLATES:
+        return False
+    if folded == ".env" or folded.startswith(".env."):
+        return True
+    if folded.endswith(".pub"):
+        return False
+    if folded in SENSITIVE_EXACT_NAMES:
+        return True
+    return folded.endswith(SENSITIVE_EXTENSIONS)
+
+
 # ---------------------------------------------------------------------------
 # Path sandboxing
 # ---------------------------------------------------------------------------
@@ -74,6 +130,8 @@ def _sandbox_violation(root_resolved: Path, resolved: Path) -> str | None:
     parts = resolved.relative_to(root_resolved).parts
     if any(part.casefold() in VCS_METADATA_DIRS for part in parts):
         return "Access to version-control metadata denied"
+    if resolved != root_resolved and is_sensitive_file(resolved.name):
+        return "Access to sensitive credential/secret file denied"
     return None
 
 
@@ -203,8 +261,14 @@ def list_directory(root: Path, path: str = ".") -> str:
             # reveal whether a path outside the sandbox exists, what it is and
             # its size.
             escapes = item.is_symlink() and not _link_target_allowed(root_resolved, item)
-            # SKIP_DIRS names directories, so a file called `.env` is listed.
-            if not escapes and _should_skip(item.name) and item.is_dir():
+            # SKIP_DIRS names directories (a regular file named `dist` is listed,
+            # while a `dist/` directory is skipped). Sensitive credential/key
+            # files are omitted like VCS metadata directories so live secrets
+            # are never surfaced to the planner or agent.
+            if not escapes and (
+                is_sensitive_file(item.name)
+                or (_should_skip(item.name) and item.is_dir())
+            ):
                 continue
             entry: dict[str, Any] = {"name": item.name}
             if escapes:
@@ -264,12 +328,17 @@ def search_files(root: Path, pattern: str, path: str = ".") -> str:
         # Prune skipped directories
         dirnames[:] = [d for d in dirnames if not _should_skip(d)]
         for filename in filenames:
+            if is_sensitive_file(filename):
+                continue
             full = Path(dirpath) / filename
-            if _glob_matches(full.relative_to(resolved).as_posix(), pattern):
-                rel = str(full.relative_to(root_resolved))
-                matches.append(rel)
-                if len(matches) >= MAX_SEARCH_RESULTS:
-                    return json.dumps([*matches, {"truncated": True, "total_limit": MAX_SEARCH_RESULTS}])
+            if not _glob_matches(full.relative_to(resolved).as_posix(), pattern):
+                continue
+            if not _link_target_allowed(root_resolved, full):
+                continue
+            rel = str(full.relative_to(root_resolved))
+            matches.append(rel)
+            if len(matches) >= MAX_SEARCH_RESULTS:
+                return json.dumps([*matches, {"truncated": True, "total_limit": MAX_SEARCH_RESULTS}])
     return json.dumps(matches)
 
 
@@ -361,6 +430,8 @@ def grep_content(
         if hasattr(dirnames, '__delitem__'):
             dirnames[:] = [d for d in dirnames if not _should_skip(d)]
         for filename in filenames:
+            if is_sensitive_file(filename):
+                continue
             full = Path(dirpath) / filename
             # Skip binary-looking files
             if full.suffix in (".pyc", ".pyo", ".so", ".dll", ".exe", ".bin", ".zip", ".tar", ".gz",
@@ -369,9 +440,9 @@ def grep_content(
             # os.walk doesn't descend into symlinked directories, but it does
             # list symlinked files — and read_text follows them. Apply the same
             # sandbox check as read_file so a repo can't plant a link to e.g.
-            # ~/.aws/credentials or .git/config and have its contents sent to
-            # the LLM. The is_file check also skips FIFOs and devices, which
-            # would block.
+            # ~/.aws/credentials, .git/config, or .env and have its contents
+            # sent to the LLM. The is_file check also skips FIFOs and devices,
+            # which would block.
             if not _link_target_allowed(root_resolved, full) or not full.is_file():
                 continue
             try:

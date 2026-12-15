@@ -14,6 +14,7 @@ from stride_gpt.agent.planner import (
     OVERVIEW_TRUNCATED_MARKER,
     _build_plan,
     _directory_overview,
+    _discover_key_files,
     _diverse_key_files,
     create_plan,
 )
@@ -151,6 +152,44 @@ class TestKeyFileDiscovery:
         assert "frontend/m000.ts" in prompt
         assert "routes/m000.ts" in prompt
         assert "truncated" not in prompt
+
+    def test_excludes_sensitive_files_and_unsafe_symlinks(self, tmp_path, tmp_path_factory):
+        """Planner key-file discovery must skip live secret files and symlinks
+        to sensitive/out-of-sandbox targets, while keeping safe env templates."""
+        outside = tmp_path_factory.mktemp("outside") / "secret.py"
+        outside.write_text("SECRET = 'nope'\n")
+
+        (tmp_path / "app.py").write_text("print('hi')\n")
+        (tmp_path / "config.json").write_text("{}\n")
+        for name in (".env.example", ".env.sample", ".env.template"):
+            (tmp_path / name).write_text("API_KEY=changeme\n")
+        for name in (
+            ".env",
+            ".env.local",
+            ".env.production",
+            "server.key",
+            "cert.pem",
+            "id_rsa",
+            ".npmrc",
+            ".netrc",
+        ):
+            (tmp_path / name).write_text("LIVE_SECRET=hunter2\n")
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / ".ENV").write_text("LIVE_SECRET=hunter2\n")
+        (tmp_path / "env_alias.json").symlink_to(tmp_path / ".env")
+        (tmp_path / "template_link.env").symlink_to(tmp_path / ".env")
+        (tmp_path / "outside_link.py").symlink_to(outside)
+
+        discovered = set(_discover_key_files(tmp_path))
+
+        assert {"app.py", "config.json", ".env.example", ".env.sample", ".env.template"} == discovered
+
+        # Directory overview should also omit sensitive files.
+        overview_lines = set(_directory_overview(tmp_path).splitlines())
+        for name in (".env", ".env.local", ".env.production", "server.key", "cert.pem", "id_rsa", ".npmrc", ".netrc"):
+            assert name not in overview_lines
+        for name in (".env.example", ".env.sample", ".env.template"):
+            assert name in overview_lines
 
 
 # ---------------------------------------------------------------------------
