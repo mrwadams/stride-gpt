@@ -51,7 +51,19 @@ def test_no_stale_mappings():
 def session_state(monkeypatch):
     state: dict = {}
     monkeypatch.setattr(provider_keys, "st", SimpleNamespace(session_state=state))
+    for env_var in (*provider_keys.PROVIDER_API_KEY_ENV.values(), "GITHUB_API_KEY"):
+        monkeypatch.delenv(env_var, raising=False)
     return state
+
+
+def test_every_provider_env_var_matches_registry():
+    """PROVIDER_API_KEY_ENV stays in sync with stride_gpt.models.PROVIDERS."""
+    expected = {
+        info.provider_key: info.env_var
+        for info in PROVIDERS.values()
+        if info.env_var
+    }
+    assert expected == provider_keys.PROVIDER_API_KEY_ENV
 
 
 @pytest.mark.parametrize(
@@ -67,6 +79,77 @@ def test_resolve_uses_the_providers_key(session_state, provider, state_key):
         None,
     )
     assert config.response_format == "json"
+
+
+@pytest.mark.parametrize(
+    "provider, env_var", sorted(provider_keys.PROVIDER_API_KEY_ENV.items())
+)
+def test_resolve_provider_api_key_falls_back_to_env(session_state, monkeypatch, provider, env_var):
+    assert provider_keys.resolve_provider_api_key(provider) == ""
+    assert not provider_keys.has_server_api_key(provider)
+
+    monkeypatch.setenv(env_var, "env-secret")
+    assert provider_keys.has_server_api_key(provider)
+    assert provider_keys.resolve_provider_api_key(provider) == "env-secret"
+
+    state_key = provider_keys.PROVIDER_API_KEY_STATE[provider]
+    session_state[state_key] = "user-override"
+    assert provider_keys.resolve_provider_api_key(provider) == "user-override"
+
+    session_state[state_key] = ""
+    assert provider_keys.resolve_provider_api_key(provider) == "env-secret"
+
+
+@pytest.mark.parametrize(
+    "provider, env_var", sorted(provider_keys.PROVIDER_API_KEY_ENV.items())
+)
+def test_resolve_active_llm_config_env_fallback_and_override(
+    session_state, monkeypatch, provider, env_var
+):
+    monkeypatch.setenv(env_var, "env-secret")
+    session_state.update({"model_provider": provider, "selected_model": "m"})
+
+    config = provider_keys.resolve_active_llm_config()
+    assert config is not None
+    assert config.api_key == "env-secret"
+
+    state_key = provider_keys.PROVIDER_API_KEY_STATE[provider]
+    session_state[state_key] = "user-override"
+    config = provider_keys.resolve_active_llm_config()
+    assert config is not None
+    assert config.api_key == "user-override"
+
+    session_state[state_key] = ""
+    config = provider_keys.resolve_active_llm_config()
+    assert config is not None
+    assert config.api_key == "env-secret"
+
+
+def test_unknown_and_local_providers_have_no_server_key(session_state):
+    assert provider_keys.resolve_provider_api_key("Unknown API") == ""
+    assert not provider_keys.has_server_api_key("Unknown API")
+    assert provider_keys.resolve_provider_api_key("LM Studio Server") == ""
+    assert not provider_keys.has_server_api_key("LM Studio Server")
+
+
+def test_github_api_key_env_fallback_and_override(session_state, monkeypatch):
+    assert provider_keys.resolve_github_api_key() == ""
+    assert not provider_keys.has_server_github_api_key()
+
+    session_state["github_api_key"] = "ghp_user_only"
+    assert not provider_keys.has_server_github_api_key()
+    assert provider_keys.resolve_github_api_key() == "ghp_user_only"
+
+    session_state["github_api_key"] = ""
+    monkeypatch.setenv("GITHUB_API_KEY", "ghp_server_env")
+    assert provider_keys.has_server_github_api_key()
+    assert provider_keys.resolve_github_api_key() == "ghp_server_env"
+
+    session_state["github_api_key"] = "ghp_user_override"
+    assert provider_keys.resolve_github_api_key() == "ghp_user_override"
+
+    session_state["github_api_key"] = ""
+    assert provider_keys.resolve_github_api_key() == "ghp_server_env"
 
 
 def test_resolve_lm_studio_uses_endpoint_and_optional_key(session_state):

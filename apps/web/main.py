@@ -27,7 +27,14 @@ from github import Github, GithubException
 from github_url import parse_github_repo_url
 from mitigations import create_mitigations_prompt
 from openai import OpenAI
-from provider_keys import PROVIDER_API_KEY_STATE, lm_studio_api_key, resolve_active_llm_config
+from provider_keys import (
+    PROVIDER_API_KEY_STATE,
+    has_server_api_key,
+    has_server_github_api_key,
+    lm_studio_api_key,
+    resolve_active_llm_config,
+    resolve_github_api_key,
+)
 from test_cases import create_test_cases_prompt
 from threat_model import create_threat_model_prompt, json_to_markdown
 
@@ -342,7 +349,7 @@ def render_github_repo_input():
     )
 
     if github_url and github_url != st.session_state.get("last_analyzed_url", ""):
-        if "github_api_key" not in st.session_state or not st.session_state["github_api_key"]:
+        if not resolve_github_api_key():
             st.warning("Please enter a GitHub API key to analyze the repository.")
         else:
             try:
@@ -438,7 +445,7 @@ def analyze_github_repo(repo_url):
     # Only send the GitHub token to github.com or a host the operator explicitly
     # allowlists via STRIDE_GPT_GHE_HOST — anything else would leak credentials.
     ghe_host = os.getenv("STRIDE_GPT_GHE_HOST", "").strip().lower()
-    token = st.session_state.get("github_api_key", "")
+    token = resolve_github_api_key()
 
     if hostname == "github.com":
         g = Github(token)
@@ -754,41 +761,14 @@ def mermaid(code: str, height: int = 500) -> None:
 
 
 def load_env_variables():
-    # Try to load from .env file
-    if Path(".env").exists():
-        load_dotenv(".env")
+    # Load .env into os.environ only; never copy API keys into st.session_state,
+    # otherwise Streamlit serialises them into browser text_input DOM values.
+    for env_path in (Path(".env"), _REPO_ROOT / ".env"):
+        if env_path.exists():
+            load_dotenv(env_path)
+            break
 
-    # Load GitHub API key from environment variable
-    github_api_key = os.getenv("GITHUB_API_KEY")
-    if github_api_key:
-        st.session_state["github_api_key"] = github_api_key
-
-    # Load other API keys if needed
-    openai_api_key = os.getenv("OPENAI_API_KEY")
-    if openai_api_key:
-        st.session_state["openai_api_key"] = openai_api_key
-
-    anthropic_api_key = os.getenv("ANTHROPIC_API_KEY")
-    if anthropic_api_key:
-        st.session_state["anthropic_api_key"] = anthropic_api_key
-
-    google_api_key = os.getenv("GOOGLE_API_KEY")
-    if google_api_key:
-        st.session_state["google_api_key"] = google_api_key
-
-    mistral_api_key = os.getenv("MISTRAL_API_KEY")
-    if mistral_api_key:
-        st.session_state["mistral_api_key"] = mistral_api_key
-
-    groq_api_key = os.getenv("GROQ_API_KEY")
-    if groq_api_key:
-        st.session_state["groq_api_key"] = groq_api_key
-
-    deepseek_api_key = os.getenv("DEEPSEEK_API_KEY")
-    if deepseek_api_key:
-        st.session_state["deepseek_api_key"] = deepseek_api_key
-
-    # Add LM Studio Server endpoint configuration
+    # Add non-secret LM Studio Server endpoint configuration
     lm_studio_endpoint = os.getenv("LM_STUDIO_ENDPOINT", "http://localhost:1234")
     st.session_state["lm_studio_endpoint"] = lm_studio_endpoint
 
@@ -916,17 +896,20 @@ with st.sidebar:
         _current_provider = next(p for p in _PROVIDERS.values() if p.provider_key == model_provider)
         st.markdown(_current_provider.setup_instructions)
 
-        # API key input
+        # API key input (holds user overrides only; server env keys are resolved
+        # server-side so they are never serialised into browser widget values).
         _session_key = PROVIDER_API_KEY_STATE.get(model_provider, "")
         if _session_key:
             _api_key_val = st.text_input(
                 f"Enter your {_current_provider.name} API key:",
                 value=st.session_state.get(_session_key, ""),
                 type="password",
+                key=f"{_session_key}_input",
                 help=f"You can find your API key at [{_current_provider.name}]({_current_provider.api_key_url}).",
             )
-            if _api_key_val:
-                st.session_state[_session_key] = _api_key_val
+            st.session_state[_session_key] = _api_key_val
+            if not _api_key_val and has_server_api_key(model_provider):
+                st.caption("Using server-configured API key (enter a key above to override).")
 
         # Model selectbox from registry
         _model_list = get_models_for_provider(model_provider)
@@ -946,12 +929,15 @@ with st.sidebar:
         "Enter your GitHub API key (optional):",
         value=st.session_state.get("github_api_key", ""),
         type="password",
+        key="github_api_key_input",
         help="You can find or create your GitHub API key in your GitHub account settings under Developer settings > Personal access tokens.",
     )
 
-    # Store the GitHub API key in session state
-    if github_api_key:
-        st.session_state["github_api_key"] = github_api_key
+    # Store the GitHub API key override in session state (even when empty so
+    # clearing an override takes effect immediately).
+    st.session_state["github_api_key"] = github_api_key
+    if not github_api_key and has_server_github_api_key():
+        st.caption("Using server-configured GitHub token (enter a key above to override).")
 
     # Add Advanced Settings section with token limit configuration
     with st.expander("Advanced Settings"):
