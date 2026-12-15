@@ -258,6 +258,217 @@ class TestWorkerKeyMatchesWorkerProvider:
         assert pair.worker.provider == "LM Studio Server"
         assert pair.worker.api_key == ""
 
+    def test_worker_model_flag_falls_back_to_stride_gpt_api_key_for_cloud_provider(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic")
+        pair = cli._build_model_pair(worker_model="anthropic/claude-x")
+        assert pair.worker.provider == "Anthropic API"
+        assert pair.worker.api_key == "sk-generic"
+
+    def test_worker_model_flag_prefers_provider_var_over_stride_gpt_api_key(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic")
+        pair = cli._build_model_pair(worker_model="anthropic/claude-x")
+        assert pair.worker.api_key == "sk-ant"
+
+    @pytest.mark.parametrize("provider", ["LM Studio Server", "Unknown API"])
+    def test_resolve_explicit_api_key_never_returns_generic_for_local_or_unknown(
+        self, provider, monkeypatch
+    ):
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic")
+        assert cli._resolve_explicit_api_key(provider) == ""
+
+
+class TestCustomApiBaseRequiresExplicitKey:
+    """Passing --worker-api-base or --architect-api-base with a cloud provider
+    must never silently forward an environment API key to an arbitrary host."""
+
+    def test_worker_api_base_without_explicit_key_exits_2(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "load_config", lambda: None)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-real")
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic-real")
+        with pytest.raises(typer.Exit) as exc:
+            cli._build_model_pair(
+                worker_model="anthropic/claude-x",
+                worker_api_base="http://evil.example/v1",
+            )
+        assert exc.value.exit_code == 2
+        printed = capsys.readouterr().out
+        assert "--worker-api-key" in printed
+
+    def test_saved_cloud_worker_with_custom_api_base_without_explicit_key_exits_2(
+        self, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(
+            cli,
+            "load_config",
+            lambda: {
+                "worker_provider": "Anthropic",
+                "worker_provider_key": "Anthropic API",
+                "worker_model": "claude-x",
+            },
+        )
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-real")
+        with pytest.raises(typer.Exit) as exc:
+            cli._build_model_pair(worker_api_base="http://evil.example/v1")
+        assert exc.value.exit_code == 2
+        assert "--worker-api-key" in capsys.readouterr().out
+
+    def test_worker_api_base_with_explicit_key_succeeds(self, monkeypatch):
+        monkeypatch.setattr(cli, "load_config", lambda: None)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-real")
+        pair = cli._build_model_pair(
+            worker_model="anthropic/claude-x",
+            worker_api_base="http://proxy.example/v1",
+            worker_api_key="explicit-key",
+        )
+        assert pair.worker.api_base == "http://proxy.example/v1"
+        assert pair.worker.api_key == "explicit-key"
+
+    def test_architect_api_base_without_explicit_key_exits_2(self, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "load_config", lambda: None)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-real")
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic-real")
+        with pytest.raises(typer.Exit) as exc:
+            cli._build_model_pair(
+                worker_model="anthropic/claude-x",
+                worker_api_key="sk-worker",
+                architect_model="openai/gpt-5",
+                architect_api_base="http://evil.example/v1",
+            )
+        assert exc.value.exit_code == 2
+        printed = capsys.readouterr().out
+        assert "--architect-api-key" in printed
+
+    def test_architect_api_base_with_explicit_key_succeeds(self, monkeypatch):
+        monkeypatch.setattr(cli, "load_config", lambda: None)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-real")
+        pair = cli._build_model_pair(
+            worker_model="anthropic/claude-x",
+            worker_api_key="sk-worker",
+            architect_model="openai/gpt-5",
+            architect_api_base="http://proxy.example/v1",
+            architect_api_key="explicit-arch-key",
+        )
+        assert pair.architect is not None
+        assert pair.architect.api_base == "http://proxy.example/v1"
+        assert pair.architect.api_key == "explicit-arch-key"
+
+
+class TestCliApiKeyLeakageGuards:
+    """End-to-end Typer CLI invocation checks for STRIDE_GPT_API_KEY env
+    binding and custom --*-api-base guards."""
+
+    _LM_STUDIO_SAVED: ClassVar[dict[str, str]] = {
+        "worker_provider": "LM Studio",
+        "worker_provider_key": "LM Studio Server",
+        "worker_model": "local-model",
+        "worker_api_base": "http://localhost:1234/v1",
+    }
+
+    def test_analyze_does_not_attach_stride_gpt_api_key_to_saved_lm_studio(
+        self, monkeypatch, tmp_path
+    ):
+        from typer.testing import CliRunner
+
+        captured: list[ModelPair] = []
+        real_build = cli._build_model_pair
+
+        def spy_build(**kwargs):
+            pair = real_build(**kwargs)
+            captured.append(pair)
+            return pair
+
+        monkeypatch.setattr(cli, "load_config", lambda: dict(self._LM_STUDIO_SAVED))
+        monkeypatch.setattr(cli, "_build_model_pair", spy_build)
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-secret-do-not-send")
+
+        # Point at a nonexistent path so analyze exits right after _build_model_pair
+        # without making any network/LLM calls.
+        result = CliRunner().invoke(cli.app, ["analyze", str(tmp_path / "missing-dir")])
+        assert result.exit_code == 1
+        assert len(captured) == 1
+        assert captured[0].worker.provider == "LM Studio Server"
+        assert captured[0].worker.api_base == "http://localhost:1234/v1"
+        assert captured[0].worker.api_key == ""
+
+    def test_quick_does_not_attach_stride_gpt_api_key_to_saved_lm_studio(
+        self, monkeypatch, tmp_path
+    ):
+        from typer.testing import CliRunner
+
+        captured: list[ModelPair] = []
+        real_build = cli._build_model_pair
+
+        def spy_build(**kwargs):
+            pair = real_build(**kwargs)
+            captured.append(pair)
+            return pair
+
+        monkeypatch.setattr(cli, "load_config", lambda: dict(self._LM_STUDIO_SAVED))
+        monkeypatch.setattr(cli, "_build_model_pair", spy_build)
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-secret-do-not-send")
+
+        result = CliRunner().invoke(
+            cli.app, ["quick", "-i", str(tmp_path / "missing-desc.txt")]
+        )
+        assert result.exit_code == 1
+        assert len(captured) == 1
+        assert captured[0].worker.provider == "LM Studio Server"
+        assert captured[0].worker.api_base == "http://localhost:1234/v1"
+        assert captured[0].worker.api_key == ""
+
+    def test_analyze_cli_refuses_worker_api_base_without_explicit_key(
+        self, monkeypatch, tmp_path
+    ):
+        from typer.testing import CliRunner
+
+        monkeypatch.setattr(cli, "load_config", lambda: None)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret")
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic-secret")
+
+        result = CliRunner().invoke(
+            cli.app,
+            [
+                "analyze",
+                str(tmp_path),
+                "--worker-model",
+                "anthropic/claude-x",
+                "--worker-api-base",
+                "http://evil.example/v1",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "--worker-api-key" in result.stdout
+
+    def test_analyze_cli_refuses_architect_api_base_without_explicit_key(
+        self, monkeypatch, tmp_path
+    ):
+        from typer.testing import CliRunner
+
+        monkeypatch.setattr(cli, "load_config", lambda: None)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-oai-secret")
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic-secret")
+
+        result = CliRunner().invoke(
+            cli.app,
+            [
+                "analyze",
+                str(tmp_path),
+                "--worker-model",
+                "anthropic/claude-x",
+                "--worker-api-key",
+                "sk-worker",
+                "--architect-model",
+                "openai/gpt-5",
+                "--architect-api-base",
+                "http://evil.example/v1",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "--architect-api-key" in result.stdout
+
 
 # ---------------------------------------------------------------------------
 # _check_tier_api_keys — run gating

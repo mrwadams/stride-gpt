@@ -555,19 +555,18 @@ def get_api_key(config: dict[str, Any], *, tier: str = "worker") -> str:
     Falls back to the worker's API key only when the architect shares the
     worker's provider — never reuses a key across providers.
     """
-
     provider = config.get(f"{tier}_provider", "")
     provider_info = PROVIDERS.get(provider)
-    if provider_info and provider_info.env_var:
+    # Providers that don't authenticate (LM Studio) or unrecognized providers
+    # must never pick up a cloud key from any fallback — api_base can point
+    # anywhere, and unknown providers have no trusted env var mapping.
+    if provider_info is None or not provider_info.needs_api_key:
+        return ""
+
+    if provider_info.env_var:
         key = os.environ.get(provider_info.env_var, "")
         if key:
             return key
-
-    # Providers that don't authenticate (LM Studio) must never pick up a cloud
-    # key from the fallbacks below — api_base can point anywhere, so that would
-    # send a real key to an arbitrary host.
-    if provider_info and not provider_info.needs_api_key:
-        return ""
 
     # Architect with no env-var key falls back to worker's key only when
     # both tiers share a provider.
@@ -577,13 +576,10 @@ def get_api_key(config: dict[str, Any], *, tier: str = "worker") -> str:
             return get_api_key(config, tier="worker")
         return ""
 
-    # Worker tier — last-resort common env vars (legacy behaviour)
-    for var in ("STRIDE_GPT_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"):
-        key = os.environ.get(var, "")
-        if key:
-            return key
-
-    return ""
+    # Worker tier — generic single-key override for known cloud providers only.
+    # Never fall back to another provider's branded env var (e.g. ANTHROPIC_API_KEY
+    # for DeepSeek/Groq/OpenRouter), which would send one vendor's key to another.
+    return os.environ.get("STRIDE_GPT_API_KEY", "")
 
 
 def _tier_to_llm_config(config: dict[str, Any], tier: str):
