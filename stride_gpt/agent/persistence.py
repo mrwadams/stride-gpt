@@ -24,6 +24,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import subprocess
 from collections.abc import Collection
 from datetime import UTC, datetime
@@ -234,6 +235,24 @@ is rule 3 on a string rather than on a resolved path.
 
     return raw
 
+def _redact_text(text: str) -> str:
+    """Apply redact_path's anchors to every path written inside free text.
+
+    For text the model wrote rather than a path, such as the raw value of a
+    malformed evidence item. ``/Users/<name>/x`` becomes ``~/x`` and a bare
+    anchor becomes ``~`` or ``.``.
+    """
+    for anchor, prefix in _anchor_forms():
+        if not anchor:
+            continue
+        text = re.sub(
+            re.escape(anchor) + r"(/|(?![\w.-]))",
+            lambda m, prefix=prefix: prefix if m.group(1) else prefix[:-1],
+            text,
+        )
+    return text
+
+
 def redact_path(p: Path | str) -> str:
     """Return a serialisation-safe form of ``p``.
 
@@ -412,8 +431,13 @@ def _redact_threat(threat: dict) -> dict:
         return threat
     redacted = copy.deepcopy(threat)
     for item in redacted["evidence"]:
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("path"), str) and item["path"]:
             item["path"] = redact_path(item["path"])
+        elif isinstance(item.get("snippet"), str):
+            # Malformed evidence: the snippet is the model's raw text, not code.
+            item["snippet"] = _redact_text(item["snippet"])
     return redacted
 
 
@@ -464,7 +488,7 @@ def write_intermediates(
         redacted_findings = [_redact_finding(f) for f in findings]
         findings_payload = {
             "findings": [f.model_dump() for f in redacted_findings],
-            "cross_cutting_threats": list(cross_cutting or []),
+            "cross_cutting_threats": [_redact_threat(t) for t in cross_cutting or []],
             "systemic_observations": list(systemic_observations or []),
             "data_flow_diagram": data_flow_diagram,
         }

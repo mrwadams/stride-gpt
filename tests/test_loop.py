@@ -12,6 +12,8 @@ from rich.console import Console
 
 from stride_gpt.agent.budget import llm_call_ceiling
 from stride_gpt.agent.context import ContextManager
+from stride_gpt.agent.evidence import MAX_SNIPPET_CHARS
+from stride_gpt.agent.html_report import render_html
 from stride_gpt.agent.loop import (
     MAX_THREATS_PER_SUBSYSTEM,
     NUDGE_PROMPT,
@@ -22,6 +24,13 @@ from stride_gpt.agent.loop import (
     run_analysis,
 )
 from stride_gpt.agent.progress import ProgressCallback, RichProgress
+from stride_gpt.agent.report import (
+    render_json,
+    render_markdown,
+    render_markdown_from_json,
+    render_sarif,
+)
+from stride_gpt.agent.tools import MAX_EVIDENCE_ITEMS
 from stride_gpt.core.report_utils import outcome_note
 from stride_gpt.core.schemas import (
     AnalysisPlan,
@@ -975,6 +984,204 @@ class TestToolReportedThreats:
 
         assert [t["Scenario"] for t in finding.threats] == ["Found early"]
 
+
+
+class TestMalformedEvidence:
+    """Evidence the model sent in the wrong shape is kept as unverified, not lost."""
+
+    def _report_threat(self, model_pair, sandbox_dir, tc: ToolCallResult):
+        """Run one report_threat call; return the threat and its tool result."""
+        fake, _, finding = _run_subsystem(
+            model_pair, sandbox_dir, [_tool_turn(tc), _tool_turn(_finish("f"))],
+        )
+        results = {
+            m["tool_call_id"]: m["content"]
+            for m in _last_tools_messages(fake) if m["role"] == "tool"
+        }
+        (threat,) = finding.threats
+        return threat, results[tc.id]
+
+    def test_a_non_object_item_is_kept_unverified(self, model_pair, sandbox_dir):
+        item = "a.py: x = eval(user_input)"
+        good = {"path": "src/auth.py", "snippet": _AUTH_SNIPPET}
+
+        threat, result = self._report_threat(
+            model_pair, sandbox_dir, _report("r", evidence=[item, good]),
+        )
+
+        malformed, verified = threat["evidence"]
+        assert malformed["path"] == ""
+        assert malformed["snippet"] == item
+        assert malformed["verified"] is False
+        assert "{path, snippet} object" in malformed["reason"]
+        assert verified["verified"] is True
+        assert "NOT verified" in result
+
+    def test_a_non_object_item_is_trimmed(self, model_pair, sandbox_dir):
+        threat, _ = self._report_threat(
+            model_pair, sandbox_dir,
+            _report("r", evidence=["x" * (MAX_SNIPPET_CHARS + 100)]),
+        )
+
+        assert len(threat["evidence"][0]["snippet"]) == MAX_SNIPPET_CHARS
+
+    def test_an_unparseable_string_is_one_unverified_item(self, model_pair, sandbox_dir):
+        raw = "a.py: x = eval(user_input)"
+
+        threat, result = self._report_threat(model_pair, sandbox_dir, _report("r", evidence=raw))
+
+        (item,) = threat["evidence"]
+        assert (item["path"], item["snippet"], item["verified"]) == ("", raw, False)
+        assert "list of {path, snippet} objects" in item["reason"]
+        assert "No evidence was supplied" not in result
+        assert "NOT verified" in result
+
+    @pytest.mark.parametrize("raw", [42, 3.5, True])
+    def test_other_non_list_values_are_one_unverified_item(
+        self, model_pair, sandbox_dir, raw
+    ):
+        threat, result = self._report_threat(model_pair, sandbox_dir, _report("r", evidence=raw))
+
+        (item,) = threat["evidence"]
+        assert (item["path"], item["snippet"], item["verified"]) == ("", str(raw), False)
+        assert "list of {path, snippet} objects" in item["reason"]
+        assert "No evidence was supplied" not in result
+
+    @pytest.mark.parametrize("raw", [None, [], "missing"])
+    def test_absent_evidence_is_still_no_evidence(self, model_pair, sandbox_dir, raw):
+        tc = _report("r", evidence=raw)
+        if raw == "missing":
+            del tc.arguments["evidence"]
+
+        threat, result = self._report_threat(model_pair, sandbox_dir, tc)
+
+        assert "evidence" not in threat
+        assert "No evidence was supplied" in result
+
+    def test_items_past_the_cap_are_counted_not_recorded(self, model_pair, sandbox_dir):
+        items = [{"path": "src/auth.py", "snippet": _AUTH_SNIPPET}] * (MAX_EVIDENCE_ITEMS + 2)
+
+        threat, result = self._report_threat(model_pair, sandbox_dir, _report("r", evidence=items))
+
+        assert len(threat["evidence"]) == MAX_EVIDENCE_ITEMS
+        assert "2 evidence items were ignored" in result
+        assert f"limit of {MAX_EVIDENCE_ITEMS}" in result
+
+    def test_malformed_items_render_and_add_no_sarif_location(self, model_pair, sandbox_dir):
+        plan = AnalysisPlan(
+            target_path=str(sandbox_dir),
+            overall_description="Test app",
+            subsystems=[Subsystem(name="App", description="d", key_files=[], focus_areas=[])],
+        )
+        good = {"path": "src/auth.py", "snippet": _AUTH_SNIPPET}
+        steps = [
+            _tool_turn(
+                _report("r1", scenario="Mixed", evidence=["a.py: eval(x)", good]),
+                _report("r2", scenario="Unparseable", evidence="a.py: eval(x)"),
+                _finish("f"),
+            ),
+            _DFD,
+        ]
+        with ScriptedLLM(steps):
+            report = run_analysis(model_pair, sandbox_dir, plan=plan, progress=MagicMock())
+
+        assert "(unverified)" in render_markdown(report)
+        assert "(unverified)" in render_markdown_from_json(render_json(report))
+        assert "Unparseable" in render_html(report)
+        mixed, unparseable = render_sarif(report)["runs"][0]["results"]
+        uris = [loc["physicalLocation"]["artifactLocation"]["uri"] for loc in mixed["locations"]]
+        assert uris == ["src/auth.py"]
+        assert unparseable.get("locations", []) == []
+
+
+_GOOD_EVIDENCE = {"path": "src/auth.py", "snippet": _AUTH_SNIPPET}
+
+
+class TestEvidenceCorrection:
+    """A threat whose evidence had the wrong shape can be reported again once,
+    and the repeat replaces its evidence instead of being dropped."""
+
+
+    def _run(self, model_pair, sandbox_dir, *reports: ToolCallResult):
+        """One report per turn, then finish; return the threats and every tool result."""
+        steps = [_tool_turn(r) for r in reports] + [_tool_turn(_finish("f"))]
+        fake, _, finding = _run_subsystem(model_pair, sandbox_dir, steps)
+        results = {
+            m["tool_call_id"]: m["content"]
+            for m in _last_tools_messages(fake) if m["role"] == "tool"
+        }
+        return finding.threats, results
+
+    def test_a_shape_error_invites_a_resend_that_replaces_the_evidence(
+        self, model_pair, sandbox_dir
+    ):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence="src/auth.py: def login(user, password):"),
+            _report("r2", impact="Something else", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert "Report this threat again" in results["r1"]
+        assert "Do not re-report" not in results["r1"]
+        (threat,) = threats
+        assert threat["Potential Impact"] == "Takeover"
+        (item,) = threat["evidence"]
+        assert (item["path"], item["verified"]) == ("src/auth.py", True)
+        assert results["r2"].startswith("Updated the evidence on threat #1.")
+        assert "src/auth.py lines 1-2 verified" in results["r2"]
+
+    def test_only_one_correction_per_threat(self, model_pair, sandbox_dir):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=["not an object"]),
+            _report("r2", evidence=["still not an object"]),
+            _report("r3", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert "Do not re-report" in results["r2"]
+        assert "already recorded" in results["r3"]
+        (threat,) = threats
+        assert threat["evidence"][0]["snippet"] == "still not an object"
+
+    def test_a_correction_is_accepted_at_the_threat_limit(
+        self, model_pair, sandbox_dir, monkeypatch
+    ):
+        monkeypatch.setattr("stride_gpt.agent.loop.MAX_THREATS_PER_SUBSYSTEM", 1)
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=["not an object"]),
+            _report("r2", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert results["r2"].startswith("Updated the evidence on threat #1.")
+        (threat,) = threats
+        assert threat["evidence"][0]["verified"] is True
+
+    @pytest.mark.parametrize("empty", [[], None])
+    def test_a_resend_without_evidence_keeps_the_evidence(
+        self, model_pair, sandbox_dir, empty
+    ):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=["not an object"]),
+            _report("r2", evidence=empty),
+        )
+
+        assert "unchanged" in results["r2"]
+        (threat,) = threats
+        assert threat["evidence"][0]["snippet"] == "not an object"
+
+    def test_a_snippet_not_found_is_not_correctable(self, model_pair, sandbox_dir):
+        threats, results = self._run(
+            model_pair, sandbox_dir,
+            _report("r1", evidence=[{"path": "app.py", "snippet": "not in the file"}]),
+            _report("r2", evidence=[_GOOD_EVIDENCE]),
+        )
+
+        assert "Do not re-report" in results["r1"]
+        assert "already recorded" in results["r2"]
+        (threat,) = threats
+        assert threat["evidence"][0]["verified"] is False
 
 
 class TestSubsystemFailure:

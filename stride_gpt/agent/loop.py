@@ -15,6 +15,7 @@ from stride_gpt.agent.context import ContextManager
 from stride_gpt.agent.errors import classify_error
 from stride_gpt.agent.evidence import (
     EvidenceCheck,
+    ignored_evidence,
     normalise_path,
     summarise_checks,
     verify_evidence,
@@ -643,6 +644,9 @@ class _SubsystemRun:
         self.grace_ran = False
         self.lost_text = False
         self._seen: set[tuple[str, str]] = set()
+        # Threats whose evidence was malformed, by signature, mapped to their
+        # index in self.threats. A repeat report replaces that evidence once.
+        self._correctable: dict[tuple[str, str], int] = {}
         self._cache: dict[str, str] = {}
 
     def clear_tool_cache(self) -> None:
@@ -710,7 +714,7 @@ class _SubsystemRun:
         self.tool_calls += 1
 
         verified = sum(1 for c in checks if c.verified)
-        brief = f"type={self.threats[-1]['Threat Type']!r}"
+        brief = f"type={str(_threat_arg(tc.arguments, 'threat_type') or 'Unknown')!r}"
         if checks:
             brief += f", evidence={verified}/{len(checks)} verified"
         self.progress.tool_call("report_threat", brief, cached=False)
@@ -730,11 +734,6 @@ class _SubsystemRun:
                 "Error: report_threat requires a non-empty 'scenario'. "
                 "Nothing was recorded."
             ), None
-        if len(self.threats) >= MAX_THREATS_PER_SUBSYSTEM:
-            return (
-                f"Error: the per-subsystem limit of {MAX_THREATS_PER_SUBSYSTEM} threats "
-                "has been reached. Call finish now."
-            ), None
 
         threat_type = str(_threat_arg(args, "threat_type") or "Unknown")
         # Compression summarises away the model's own report_threat turns, so
@@ -742,9 +741,19 @@ class _SubsystemRun:
         # cheaper and more reliable than trying to preserve those turns.
         signature = (threat_type.lower(), " ".join(scenario.lower().split())[:200])
         if signature in self._seen:
+            index = self._correctable.pop(signature, None)
+            if index is not None:
+                return self._correct_evidence(index, args.get("evidence"))
             return (
                 "This threat is already recorded; no duplicate was added. "
                 "Report a different threat or call finish."
+            ), None
+        # After the correction branch, so a threat filed at the limit can
+        # still have its evidence replaced.
+        if len(self.threats) >= MAX_THREATS_PER_SUBSYSTEM:
+            return (
+                f"Error: the per-subsystem limit of {MAX_THREATS_PER_SUBSYSTEM} threats "
+                "has been reached. Call finish now."
             ), None
         self._seen.add(signature)
 
@@ -760,15 +769,34 @@ class _SubsystemRun:
             if value not in (None, "", []):
                 threat[field] = value
 
-        checks = verify_evidence(self.target_path, args.get("evidence"))
+        raw_evidence = args.get("evidence")
+        checks = verify_evidence(self.target_path, raw_evidence)
         # Omitted rather than empty, so a threat with no evidence is the same
         # dict shape it was before this existed.
         if checks:
             threat["evidence"] = [c.to_dict() for c in checks]
         self.threats.append(threat)
+        if any(c.malformed for c in checks):
+            self._correctable[signature] = len(self.threats) - 1
         return (
             f"Recorded threat #{len(self.threats)} ({threat_type}). "
-            + summarise_checks(checks)
+            + summarise_checks(checks, ignored=ignored_evidence(raw_evidence), resend=True)
+        ), checks
+
+    def _correct_evidence(
+        self, index: int, raw_evidence: Any
+    ) -> tuple[str, list[EvidenceCheck]]:
+        """Replace a recorded threat's evidence. Every other field stays as first reported."""
+        checks = verify_evidence(self.target_path, raw_evidence)
+        if not checks:
+            return (
+                f"Threat #{index + 1} is already recorded. The resend carried no "
+                "evidence, so its evidence is unchanged."
+            ), checks
+        self.threats[index]["evidence"] = [c.to_dict() for c in checks]
+        return (
+            f"Updated the evidence on threat #{index + 1}. "
+            + summarise_checks(checks, ignored=ignored_evidence(raw_evidence))
         ), checks
 
     def _handle_exploration(self, tc: ToolCallResult) -> str:

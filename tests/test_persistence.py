@@ -759,6 +759,79 @@ def test_evidence_paths_are_redacted_without_mutating_the_report(
     assert threat["evidence"][0]["path"] == absolute
 
 
+def test_home_paths_in_malformed_evidence_text_are_redacted(
+    tmp_path, monkeypatch, sample_plan
+):
+    """Malformed evidence keeps the model's raw text as its snippet, with no
+    path to redact, so an absolute path inside that text is redacted instead."""
+    home = tmp_path / "home"
+    cwd = home / "project"
+    cwd.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+    raw = f"{cwd}/a.py: eval(x) and {home}/notes.txt and {home}"
+    threat = {
+        "Threat Type": "Spoofing",
+        "Scenario": "s",
+        "Potential Impact": "i",
+        "evidence": [
+            {"path": "", "snippet": raw, "verified": False,
+             "reason": "evidence must be a {path, snippet} object"}
+        ],
+    }
+    output = tmp_path / "report.md"
+    output.write_text("ignored")
+    write_intermediates(
+        output,
+        manifest=_make_analyze_manifest(tmp_path),
+        plan=sample_plan,
+        findings=[SubsystemFinding(subsystem="Auth", threats=[threat])],
+        cross_cutting=[],
+        data_flow_diagram=None,
+    )
+
+    on_disk = json.loads((tmp_path / "report.findings.json").read_text())
+    snippet = on_disk["findings"][0]["threats"][0]["evidence"][0]["snippet"]
+    assert snippet == "./a.py: eval(x) and ~/notes.txt and ~"
+    assert threat["evidence"][0]["snippet"] == raw
+
+
+def test_home_paths_in_malformed_emergent_evidence_are_redacted(
+    tmp_path, monkeypatch, sample_plan
+):
+    """Emergent threats from synthesis can hold malformed evidence too."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    raw = f"{home}/app.py: eval(x)"
+    emergent = {
+        "Classification": "emergent",
+        "Threat Type": "Tampering",
+        "Scenario": "s",
+        "Potential Impact": "i",
+        "evidence": [
+            {"path": "", "snippet": raw, "verified": False,
+             "reason": "evidence must be a {path, snippet} object"}
+        ],
+    }
+    output = tmp_path / "report.md"
+    output.write_text("ignored")
+    write_intermediates(
+        output,
+        manifest=_make_analyze_manifest(tmp_path),
+        plan=sample_plan,
+        findings=[],
+        cross_cutting=[emergent],
+        data_flow_diagram=None,
+    )
+
+    on_disk = json.loads((tmp_path / "report.findings.json").read_text())
+    snippet = on_disk["cross_cutting_threats"][0]["evidence"][0]["snippet"]
+    assert snippet == "~/app.py: eval(x)"
+    assert emergent["evidence"][0]["snippet"] == raw
+
+
 def test_threats_without_evidence_pass_through_redaction(tmp_path, monkeypatch, sample_plan):
     monkeypatch.chdir(tmp_path)
     threat = {"Threat Type": "Spoofing", "Scenario": "s", "Potential Impact": "i"}

@@ -21,6 +21,7 @@ from stride_gpt.agent.report import (
     render_markdown_from_json,
     render_sarif,
 )
+from stride_gpt.agent.tools import MAX_EVIDENCE_ITEMS
 from stride_gpt.core.schemas import AnalysisPlan, Subsystem, SubsystemFinding
 from tests.fakes import ScriptedLLM, reply
 from tests.test_loop import _DFD, _finish, _report, _tool_turn
@@ -155,6 +156,35 @@ class TestEmergentThreat:
         assert len(render_sarif(report)["runs"][0]["results"]) == 3
         assert "none of its evidence verifies" in caplog.text
         assert "stripped" not in caplog.text
+
+    def test_keeps_a_malformed_item_as_unverified(self, model_pair, sandbox_dir):
+        report, _ = _run(
+            model_pair, sandbox_dir, [self._emergent([*_EVIDENCE, "app.py: Flask"])],
+        )
+
+        (threat,) = report.cross_cutting_threats
+        real, malformed = threat["evidence"]
+        assert real["verified"] is True
+        assert (malformed["path"], malformed["snippet"], malformed["verified"]) == (
+            "", "app.py: Flask", False,
+        )
+
+    def test_with_only_unparseable_evidence_is_dropped_as_unverified(
+        self, model_pair, sandbox_dir, caplog
+    ):
+        with caplog.at_level(logging.WARNING):
+            report, _ = _run(model_pair, sandbox_dir, [self._emergent("app.py: Flask")])
+
+        assert report.cross_cutting_threats == []
+        assert "none of its evidence verifies" in caplog.text
+
+    def test_items_past_the_cap_are_not_recorded(self, model_pair, sandbox_dir):
+        report, _ = _run(
+            model_pair, sandbox_dir, [self._emergent(_EVIDENCE * (MAX_EVIDENCE_ITEMS + 2))],
+        )
+
+        (threat,) = report.cross_cutting_threats
+        assert len(threat["evidence"]) == MAX_EVIDENCE_ITEMS
 
     def test_dropped_when_evidence_was_stripped_to_fit_context(
         self, model_pair, sandbox_dir, monkeypatch, caplog
