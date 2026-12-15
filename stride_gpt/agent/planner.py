@@ -8,7 +8,12 @@ import os
 from collections import deque
 from pathlib import Path
 
-from stride_gpt.agent.tools import SKIP_DIRS, list_directory
+from stride_gpt.agent.tools import (
+    SKIP_DIRS,
+    _link_target_allowed,
+    is_sensitive_file,
+    list_directory,
+)
 from stride_gpt.core.json_extract import extract_json_object
 from stride_gpt.core.llm import call_llm
 from stride_gpt.core.schemas import AnalysisPlan, LLMConfig, Subsystem, TokenUsage
@@ -17,7 +22,8 @@ from stride_gpt.core.schemas import AnalysisPlan, LLMConfig, Subsystem, TokenUsa
 KEY_PATTERNS = [
     "*.py", "*.js", "*.ts", "*.tsx", "*.go", "*.java", "*.rs", "*.rb", "*.cs",
     "Dockerfile", "docker-compose*", "*.tf", "*.yaml", "*.yml",
-    "*.toml", "*.json", "*.env*", "Makefile", "*.sh",
+    "*.toml", "*.json", ".env.example", ".env.sample", ".env.template",
+    "Makefile", "*.sh",
     "go.mod", "package.json", "requirements.txt", "Cargo.toml", "pom.xml",
     "*.proto", "*.graphql", "*.sql",
 ]
@@ -193,11 +199,15 @@ def _discover_key_files(target_path: Path) -> list[str]:
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        found.extend(
-            str((Path(dirpath) / filename).relative_to(root))
-            for filename in filenames
-            if any(fnmatch.fnmatch(filename, pattern) for pattern in KEY_PATTERNS)
-        )
+        for filename in filenames:
+            if is_sensitive_file(filename):
+                continue
+            if not any(fnmatch.fnmatch(filename, pattern) for pattern in KEY_PATTERNS):
+                continue
+            full = Path(dirpath) / filename
+            if not _link_target_allowed(root, full):
+                continue
+            found.append(str(full.relative_to(root)))
     return sorted(found)
 
 

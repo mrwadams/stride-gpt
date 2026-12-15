@@ -22,6 +22,7 @@ from stride_gpt.agent.tools import (
     THREAT_ARG_TO_FIELD,
     execute_tool,
     grep_content,
+    is_sensitive_file,
     list_directory,
     read_file,
     search_files,
@@ -179,6 +180,126 @@ class TestReadFile:
             with pytest.raises(ValueError, match="version-control metadata"):
                 read_file(sandbox_dir, path)
 
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            ".env",
+            ".env.local",
+            ".env.production",
+            ".ENV",
+            "server.key",
+            "SERVER.KEY",
+            "cert.pem",
+            "bundle.p12",
+            "cert.pfx",
+            "truststore.jks",
+            "app.keystore",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            ".npmrc",
+            ".pypirc",
+            ".netrc",
+            ".htpasswd",
+            ".pgpass",
+            ".my.cnf",
+        ],
+    )
+    def test_sensitive_files_blocked(self, sandbox_dir: Path, filename: str):
+        """Live credential, secret, and private-key files must never be read."""
+        (sandbox_dir / filename).write_text("LIVE_SECRET=super-secret-value\n")
+        with pytest.raises(ValueError, match="sensitive"):
+            read_file(sandbox_dir, filename)
+
+    def test_nested_sensitive_file_blocked(self, sandbox_dir: Path):
+        (sandbox_dir / "src" / ".env.production").write_text("DB_PASS=hunter2\n")
+        with pytest.raises(ValueError, match="sensitive"):
+            read_file(sandbox_dir, "src/.env.production")
+
+    def test_symlink_to_sensitive_file_blocked(self, sandbox_dir: Path):
+        """A harmlessly named symlink pointing to .env must still be denied."""
+        (sandbox_dir / ".env").write_text("API_KEY=live-secret\n")
+        (sandbox_dir / "notes.txt").symlink_to(sandbox_dir / ".env")
+        with pytest.raises(ValueError, match="sensitive"):
+            read_file(sandbox_dir, "notes.txt")
+
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            ".env.example",
+            ".env.sample",
+            ".env.template",
+            ".env.dist",
+            ".env.defaults",
+            "id_rsa.pub",
+            "id_ed25519.pub",
+            "config.json",
+        ],
+    )
+    def test_safe_env_templates_and_public_keys_readable(self, sandbox_dir: Path, filename: str):
+        (sandbox_dir / filename).write_text("PLACEHOLDER=value\n")
+        result = read_file(sandbox_dir, filename)
+        assert "PLACEHOLDER=value" in result
+
+
+class TestIsSensitiveFile:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            ".env",
+            ".ENV",
+            ".env.local",
+            ".env.production",
+            ".ENV.PRODUCTION",
+            "server.key",
+            "SERVER.KEY",
+            "cert.pem",
+            "CA.PEM",
+            "store.p12",
+            "cert.pfx",
+            "trust.jks",
+            "app.keystore",
+            "id_rsa",
+            "ID_RSA",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            ".npmrc",
+            ".pypirc",
+            ".netrc",
+            ".NETRC",
+            ".htpasswd",
+            ".pgpass",
+            ".my.cnf",
+        ],
+    )
+    def test_detects_sensitive_files(self, name: str):
+        assert is_sensitive_file(name) is True
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "",
+            ".env.example",
+            ".ENV.EXAMPLE",
+            ".env.sample",
+            ".env.template",
+            ".env.dist",
+            ".env.defaults",
+            "id_rsa.pub",
+            "id_ed25519.pub",
+            "server.key.pub",
+            "app.py",
+            "config.json",
+            "config.yaml",
+            "monkey.py",
+            "my_id_rsa.txt",
+        ],
+    )
+    def test_allows_safe_files(self, name: str):
+        assert is_sensitive_file(name) is False
+
 
 # ---------------------------------------------------------------------------
 # list_directory
@@ -237,10 +358,10 @@ class TestListDirectory:
         dirs = [e for e in result if e["name"] == "src"]
         assert dirs[0]["type"] == "directory"
 
-    @pytest.mark.parametrize("name", [".env", "build", "target", "dist"])
+    @pytest.mark.parametrize("name", ["build", "target", "dist"])
     def test_file_named_like_a_skipped_directory_is_listed(self, sandbox_dir: Path, name: str):
-        """SKIP_DIRS is about directories. A `.env` file is exactly what a threat
-        model should know about."""
+        """SKIP_DIRS is about directories, so regular files sharing a skipped
+        directory name (other than sensitive secret files like `.env`) stay listed."""
         (sandbox_dir / name).write_bytes(b"API_KEY=hunter2\n")
 
         entries = {e["name"]: e for e in json.loads(list_directory(sandbox_dir))}
@@ -255,10 +376,23 @@ class TestListDirectory:
 
         assert name not in names
 
-    def test_listing_a_dotenv_file_leaves_its_read_access_unchanged(self, sandbox_dir: Path):
-        (sandbox_dir / ".env").write_text("API_KEY=hunter2\n")
+    def test_sensitive_files_omitted_and_safe_templates_listed(self, sandbox_dir: Path):
+        """Sensitive credential/key files are omitted like VCS directories, while
+        safe env templates and public keys remain visible."""
+        sensitive = [".env", ".env.local", ".env.production", "server.key", "cert.pem", "id_rsa", ".npmrc", ".netrc"]
+        safe = [".env.example", ".env.sample", ".env.template", "id_rsa.pub"]
+        for name in sensitive + safe:
+            (sandbox_dir / name).write_text("content\n")
+        (sandbox_dir / "env_link.txt").symlink_to(sandbox_dir / ".env")
 
-        assert "API_KEY=hunter2" in read_file(sandbox_dir, ".env")
+        entries = {e["name"]: e for e in json.loads(list_directory(sandbox_dir))}
+
+        for name in sensitive:
+            assert name not in entries
+        for name in safe:
+            assert entries[name]["type"] == "file"
+        # A symlink pointing to a sensitive file is not followed or stat'd.
+        assert entries["env_link.txt"] == {"name": "env_link.txt", "type": "symlink"}
 
     def test_link_out_of_the_sandbox_with_a_skipped_name_reveals_nothing(
         self, sandbox_dir: Path, tmp_path_factory
@@ -331,6 +465,41 @@ class TestSearchFiles:
         (sandbox_dir / "src" / "routes" / "admin.py").write_text("")
         result = json.loads(search_files(sandbox_dir, "routes/*.py", path="src"))
         assert result == ["src/routes/admin.py"]
+
+    def test_skips_sensitive_files_and_unsafe_symlinks(self, sandbox_dir: Path, tmp_path_factory):
+        """Sensitive files and symlinks to sensitive or out-of-sandbox targets
+        must never appear in search_files output; safe templates/pub keys do."""
+        outside = tmp_path_factory.mktemp("outside") / "outside.py"
+        outside.write_text("SECRET = 1\n")
+
+        sensitive = [
+            ".env",
+            ".env.local",
+            ".env.production",
+            "server.key",
+            "cert.pem",
+            "id_rsa",
+            ".npmrc",
+            ".netrc",
+        ]
+        safe = [".env.example", ".env.sample", ".env.template", "id_rsa.pub"]
+        for name in sensitive + safe:
+            (sandbox_dir / name).write_text("content\n")
+        (sandbox_dir / "src" / ".ENV").write_text("content\n")
+
+        (sandbox_dir / "env_alias.txt").symlink_to(sandbox_dir / ".env")
+        (sandbox_dir / "outside_link.py").symlink_to(outside)
+        (sandbox_dir / "app_link.py").symlink_to(sandbox_dir / "app.py")
+
+        all_matches = set(json.loads(search_files(sandbox_dir, "*")))
+        for name in sensitive:
+            assert name not in all_matches
+        assert "src/.ENV" not in all_matches
+        assert "env_alias.txt" not in all_matches
+        assert "outside_link.py" not in all_matches
+        for name in safe:
+            assert name in all_matches
+        assert "app_link.py" in all_matches
 
 
 # ---------------------------------------------------------------------------
@@ -484,6 +653,34 @@ class TestGrepContent:
         result = json.loads(grep_content(sandbox_dir, "Flask"))
         files = {r["file"] for r in result}
         assert {"app.py", "app_link.py"} <= files
+
+    def test_sensitive_files_and_symlinks_not_searched(self, sandbox_dir: Path):
+        """Sensitive files and symlinks pointing to them must be skipped during
+        recursive grep and refused when targeted directly."""
+        sensitive = [
+            ".env",
+            ".env.local",
+            ".env.production",
+            "server.key",
+            "cert.pem",
+            "id_rsa",
+            ".npmrc",
+            ".netrc",
+        ]
+        for name in sensitive:
+            (sandbox_dir / name).write_text("TOP_SECRET_TOKEN=live_secret_value\n")
+        (sandbox_dir / "src" / ".ENV").write_text("TOP_SECRET_TOKEN=live_secret_value\n")
+        (sandbox_dir / "env_link.txt").symlink_to(sandbox_dir / ".env")
+        (sandbox_dir / ".env.example").write_text("TOP_SECRET_TOKEN=example_placeholder\n")
+        (sandbox_dir / "id_rsa.pub").write_text("ssh-rsa AAAAB3Nza TOP_SECRET_TOKEN\n")
+
+        result = json.loads(grep_content(sandbox_dir, "TOP_SECRET_TOKEN"))
+        files = {r["file"] for r in result}
+        assert files == {".env.example", "id_rsa.pub"}
+
+        for path in (*sensitive, "src/.ENV", "env_link.txt"):
+            with pytest.raises(ValueError, match="sensitive"):
+                grep_content(sandbox_dir, "TOP_SECRET_TOKEN", path=path)
 
 
 class TestGrepTimeLimit:
