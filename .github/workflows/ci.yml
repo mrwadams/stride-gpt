@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   lint:
-    name: Lint (ruff)
+    name: Lint (ruff, mypy)
     runs-on: ubuntu-latest
 
     steps:
@@ -39,6 +39,10 @@ jobs:
 
       - name: Run ruff
         run: uv run ruff check --output-format=github .
+
+      # Settings live in [tool.mypy] in pyproject.toml.
+      - name: Run mypy
+        run: uv run mypy stride_gpt apps/web
 
   test:
     name: Test (Python ${{ matrix.python-version }})
