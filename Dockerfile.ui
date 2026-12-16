@@ -1,7 +1,9 @@
 # Streamlit web UI image for STRIDE-GPT.
 # The CLI is published to PyPI (`pip install stride-gpt`); no separate CLI image.
 
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv-bin
+
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
 ENV PYTHONUNBUFFERED=1
 ENV PIP_ROOT_USER_ACTION=ignore
@@ -12,6 +14,8 @@ RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     rm -rf /var/lib/apt/lists/*
 
+COPY --from=uv-bin /uv /usr/local/bin/uv
+
 RUN groupadd --gid 1000 appuser && \
     useradd --uid 1000 --gid 1000 -ms /bin/bash appuser && \
     pip install --no-cache-dir --upgrade pip && \
@@ -21,23 +25,23 @@ EXPOSE 8501
 
 WORKDIR /home/appuser
 
-COPY --chown=appuser:appuser . /home/appuser
-
-USER appuser
-
 ENV PATH="$PATH:/home/appuser/.local/bin:/home/appuser/.local/lib:/home/appuser/venv/bin"
 ENV VIRTUAL_ENV=/home/appuser/venv
 
-RUN python -m venv ${VIRTUAL_ENV}
-# Install runtime deps from uv.lock (the single source of truth). The web app
-# runs against the copied source tree, so we install dependencies only
-# (--no-emit-project) and skip the dev group. Export to a pinned requirements
-# file, then pip install it into the venv the entrypoint runs from.
-RUN ${VIRTUAL_ENV}/bin/pip install --no-cache-dir --upgrade pip uv && \
-    ${VIRTUAL_ENV}/bin/uv export --frozen --no-dev --no-emit-project --no-hashes \
+# Copy lock metadata first so source edits reuse the cached dependency layer.
+COPY --chown=appuser:appuser pyproject.toml uv.lock /home/appuser/
+
+USER appuser
+
+RUN python -m venv ${VIRTUAL_ENV} && \
+    ${VIRTUAL_ENV}/bin/pip install --no-cache-dir --upgrade pip && \
+    uv export --frozen --no-dev --no-emit-project \
         -o /tmp/requirements.lock && \
-    ${VIRTUAL_ENV}/bin/pip install --no-cache-dir -r /tmp/requirements.lock && \
+    ${VIRTUAL_ENV}/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock && \
+    rm -f /tmp/requirements.lock && \
     ${VIRTUAL_ENV}/bin/pip check
+
+COPY --chown=appuser:appuser . /home/appuser
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD python -c "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4).status == 200 else 1)" || exit 1

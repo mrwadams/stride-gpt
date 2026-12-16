@@ -38,6 +38,8 @@ pip-delete-this-directory.txt
 *.sublime-workspace
 
 # Testing
+tests/
+scripts/
 .pytest_cache/
 .coverage
 htmlcov/
@@ -58,6 +60,7 @@ test_functions.py
 
 # Docker
 Dockerfile
+Dockerfile*
 .dockerignore
 docker-compose.yml
 docker-compose*.yml
