@@ -147,6 +147,7 @@ class ThreatModelOutput:
     # Populated by the /quick agent loop so the run manifest can record
     # which cards actually shaped the output.
     references_loaded: list[str] = field(default_factory=list)
+    token_usage: TokenUsage = field(default_factory=TokenUsage)
 
 
 # ---------------------------------------------------------------------------

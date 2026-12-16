@@ -385,8 +385,10 @@ class TestRestoreCheckpointPaths:
 
     def test_redaction_is_visible_in_the_stored_checkpoint(self, tmp_path, monkeypatch, model_pair):
         checkpoint = self._checkpoint_with_paths(tmp_path, monkeypatch, model_pair)
-        assert checkpoint.findings[0].files_analyzed == ["./app/auth.py"]
-        assert checkpoint.plan.subsystems[0].key_files == ["./app/auth.py"]
+        # Repo-relative paths stay normalised without resolving against cwd,
+        # while the target path itself is redacted relative to cwd.
+        assert checkpoint.findings[0].files_analyzed == ["app/auth.py"]
+        assert checkpoint.plan.subsystems[0].key_files == ["app/auth.py"]
         assert checkpoint.plan.target_path == "./app"
 
     def test_restore_gives_back_the_report_s_own_path_form(self, tmp_path, monkeypatch, model_pair):
@@ -403,8 +405,56 @@ class TestRestoreCheckpointPaths:
     def test_restore_leaves_the_stored_checkpoint_alone(self, tmp_path, monkeypatch, model_pair):
         checkpoint = self._checkpoint_with_paths(tmp_path, monkeypatch, model_pair)
         restore_checkpoint_paths(checkpoint, target=tmp_path / "app")
-        assert checkpoint.findings[0].files_analyzed == ["./app/auth.py"]
-        assert checkpoint.findings[0].threats[0]["evidence"][0]["path"] == "./app/auth.py"
+        assert checkpoint.findings[0].files_analyzed == ["app/auth.py"]
+        assert checkpoint.findings[0].threats[0]["evidence"][0]["path"] == "app/auth.py"
+
+    def test_coincidental_symlink_in_cwd_does_not_corrupt_repo_relative_paths(
+        self, tmp_path, monkeypatch, model_pair
+    ):
+        """A coincidental symlink in cwd must never rewrite a repo-relative path
+        in key_files, files_analyzed, or evidence[].path into ~/... or an
+        unrelated absolute path."""
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        external = tmp_path / "unrelated_external_dir"
+        external.mkdir()
+        (cwd / "app").symlink_to(external)
+        monkeypatch.chdir(cwd)
+        monkeypatch.setattr(persistence, "discover_git_sha", lambda target: "abc123")
+
+        target = tmp_path / "real-target"
+        target.mkdir()
+        plan = AnalysisPlan(
+            target_path=str(target),
+            overall_description="d",
+            subsystems=[
+                Subsystem(name="Auth", description="d", key_files=["app/auth.py"], focus_areas=[])
+            ],
+        )
+        finding = SubsystemFinding(
+            subsystem="Auth",
+            threats=[{
+                "Threat Type": "Spoofing",
+                "Scenario": "s",
+                "evidence": [{"path": "app/auth.py", "snippet": "x", "verified": True}],
+            }],
+            files_analyzed=["app/auth.py"],
+            outcome="completed",
+        )
+        checkpoint = build_checkpoint(
+            plan=plan,
+            findings=[finding],
+            target=target,
+            output=cwd / "report.md",
+            models=model_pair,
+            app_type_source="planner",
+            started_at=datetime.now(UTC),
+        )
+        assert checkpoint.plan.subsystems[0].key_files == ["app/auth.py"]
+        assert checkpoint.findings[0].files_analyzed == ["app/auth.py"]
+        assert checkpoint.findings[0].threats[0]["evidence"][0]["path"] == "app/auth.py"
+        restored = restore_checkpoint_paths(checkpoint, target=target)
+        assert restored.findings[0].files_analyzed == ["app/auth.py"]
 
 
 # ---------------------------------------------------------------------------

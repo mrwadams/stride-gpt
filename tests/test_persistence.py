@@ -125,6 +125,18 @@ def test_redact_path_unresolvable_outside_both_anchors_is_verbatim(tmp_path, mon
     assert redact_path(malformed) == malformed
 
 
+def test_redact_path_survives_unreadable_cwd_and_home(tmp_path, monkeypatch):
+    from pathlib import Path as _Path
+
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setattr(_Path, "cwd", classmethod(lambda cls: (_ for _ in ()).throw(OSError("gone"))))
+    monkeypatch.setattr(_Path, "home", classmethod(lambda cls: (_ for _ in ()).throw(RuntimeError("no home"))))
+
+    target = tmp_path / "project"
+    target.mkdir()
+    assert redact_path(target) == str(target.resolve())
+
+
 # ---------------------------------------------------------------------------
 # compute_config_hash
 # ---------------------------------------------------------------------------

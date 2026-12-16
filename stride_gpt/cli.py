@@ -319,6 +319,7 @@ def _persist_quick_intermediates(
         references_loaded=result.references_loaded,
         llm_calls=result.llm_calls,
         tool_calls=result.tool_calls,
+        token_usage=result.token_usage,
     )
     written = write_intermediates(output, manifest=manifest)
     for path in written:

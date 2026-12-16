@@ -19,10 +19,23 @@ import regex
 
 from stride_gpt.core.schemas import ToolCallResult
 
-MAX_FILE_SIZE = 50 * 1024  # 50 KB
+MAX_FILE_SIZE = 50 * 1024  # 50 KB output cap per read_file page
+MAX_RAW_FILE_BYTES = 5 * 1024 * 1024  # 5 MB ceiling before read_file opens a file
+MAX_GREP_FILE_BYTES = 2 * 1024 * 1024  # 2 MB ceiling per file scanned by grep_content
+BINARY_SNIFF_BYTES = 8 * 1024
 MAX_GREP_RESULTS = 20
 MAX_SEARCH_RESULTS = 50
 MAX_DIR_ENTRIES = 200
+
+# File extensions skipped by grep_content before opening/sniffing.
+BINARY_EXTENSIONS: frozenset[str] = frozenset({
+    ".pyc", ".pyo", ".so", ".dll", ".exe", ".bin", ".o", ".a", ".dylib",
+    ".zip", ".tar", ".gz", ".7z", ".bz2", ".xz", ".jar", ".war", ".class",
+    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".bmp", ".tiff",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".sqlite", ".sqlite3", ".db", ".parquet", ".wasm", ".pdf",
+    ".mp3", ".mp4", ".mov", ".avi",
+})
 
 # Evidence items checked per threat. The report_threat schema advertises it,
 # and verify_evidence enforces it for a model that sends more anyway.
@@ -40,15 +53,15 @@ MAX_GREP_LINE_LEN = 1000
 # limit is what stops them.
 GREP_DEADLINE_SECONDS = 5.0
 
-# The deadline can't cover compilation: `regex` expands the lower bound of a
-# counted repeat in C, before matching starts, so `(a{4000}){4000}` takes
-# 4.4 GB and `((a{1000}){1000}){1000}` never finishes. This caps the product of
-# the lower bounds. At the cap the densest pattern that fits
-# MAX_GREP_PATTERN_LEN compiles in 0.3s and about 550 MB. Repeats in sequence
-# count as if nested, which is cautious but leaves real patterns alone: a UUID
-# regex multiplies to 6,144.
-MAX_GREP_REPEAT_PRODUCT = 10_000
-_COUNTED_REPEAT_RE = regex.compile(r"\{([0-9]+)(?:,[0-9]*)?\}")
+# The deadline can't cover compilation: `regex` expands counted repeats in C
+# before matching starts, so `(a{4000}){4000}`, `a{0,100000}`, or `a{,100000}`
+# can exhaust memory during compile. Cap both individual repeat bounds and the
+# product across lower/upper bounds. Repeats in sequence count as if nested,
+# which is cautious while leaving real patterns alone (a UUID regex multiplies
+# to 6,144).
+MAX_GREP_SINGLE_REPEAT = 500
+MAX_GREP_REPEAT_PRODUCT = 8_000
+_COUNTED_REPEAT_RE = regex.compile(r"\{(?:([0-9]+)(?:,([0-9]*))?|,([0-9]+))\}")
 
 # Version-control metadata can hold credentials (actions/checkout v4/v5 writes
 # the job token into .git/config; some clones embed a token in the remote URL)
@@ -172,6 +185,21 @@ def _should_skip(name: str) -> bool:
     return name in SKIP_DIRS
 
 
+def _is_binary_file(path: Path) -> bool:
+    """Sniff the first ``BINARY_SNIFF_BYTES`` bytes for NUL bytes."""
+    with path.open("rb") as fh:
+        return b"\x00" in fh.read(BINARY_SNIFF_BYTES)
+
+
+def _extract_repeat_bounds(pattern: str) -> list[int]:
+    """Return the effective upper/lower repeat bound for every `{m,n}` in ``pattern``."""
+    bounds: list[int] = []
+    for low_str, high_str, upper_only in _COUNTED_REPEAT_RE.findall(pattern):
+        vals = [int(v) for v in (low_str, high_str, upper_only) if v]
+        bounds.append(max(vals, default=1))
+    return bounds
+
+
 # ---------------------------------------------------------------------------
 # Tool implementations
 # ---------------------------------------------------------------------------
@@ -206,7 +234,15 @@ def read_file(
     if start_line is not None and end_line is not None and end_line < start_line:
         return f"Error: end_line ({end_line}) is before start_line ({start_line})"
     try:
-        content = resolved.read_text(errors="replace")
+        file_size = resolved.stat().st_size
+        if file_size > MAX_RAW_FILE_BYTES:
+            return (
+                f"Error: file too large to read ({file_size:,} bytes > "
+                f"{MAX_RAW_FILE_BYTES:,} byte limit): {path}"
+            )
+        if _is_binary_file(resolved):
+            return f"Error: binary file cannot be read as text: {path}"
+        content = resolved.read_text(encoding="utf-8", errors="replace")
     except Exception as e:
         return f"Error reading {path}: {e}"
 
@@ -412,7 +448,14 @@ def grep_content(
             f"Error: regex pattern too long ({len(pattern)} > "
             f"{MAX_GREP_PATTERN_LEN}). Use a simpler pattern."
         )
-    repeats = math.prod(max(int(n), 1) for n in _COUNTED_REPEAT_RE.findall(pattern))
+    repeat_bounds = _extract_repeat_bounds(pattern)
+    if any(b > MAX_GREP_SINGLE_REPEAT for b in repeat_bounds):
+        max_seen = max(repeat_bounds)
+        return (
+            f"Error: regex pattern has a counted repeat of {max_seen} "
+            f"(limit {MAX_GREP_SINGLE_REPEAT}). Use smaller repeat counts."
+        )
+    repeats = math.prod(max(b, 1) for b in repeat_bounds)
     if repeats > MAX_GREP_REPEAT_PRODUCT:
         return (
             f"Error: regex pattern's counted repeats multiply to {repeats} "
@@ -434,12 +477,13 @@ def grep_content(
         if hasattr(dirnames, '__delitem__'):
             dirnames[:] = [d for d in dirnames if not _should_skip(d)]
         for filename in filenames:
+            if time.monotonic() >= deadline:
+                return json.dumps([_grep_incomplete_marker(len(results)), *results])
             if is_sensitive_file(filename):
                 continue
             full = Path(dirpath) / filename
             # Skip binary-looking files
-            if full.suffix in (".pyc", ".pyo", ".so", ".dll", ".exe", ".bin", ".zip", ".tar", ".gz",
-                               ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".ttf"):
+            if full.suffix.lower() in BINARY_EXTENSIONS:
                 continue
             # os.walk doesn't descend into symlinked directories, but it does
             # list symlinked files — and read_text follows them. Apply the same
@@ -450,7 +494,11 @@ def grep_content(
             if not _link_target_allowed(root_resolved, full) or not full.is_file():
                 continue
             try:
-                text = full.read_text(errors="replace")
+                if full.stat().st_size > MAX_GREP_FILE_BYTES:
+                    continue
+                if _is_binary_file(full):
+                    continue
+                text = full.read_text(encoding="utf-8", errors="replace")
             except (OSError, UnicodeDecodeError):
                 continue
             for i, line in enumerate(text.splitlines(), 1):
