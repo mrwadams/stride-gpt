@@ -10,7 +10,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import base64
-import hashlib
+import hmac
 import html
 import os
 import re
@@ -860,12 +860,12 @@ with st.sidebar:
             else:
                 st.session_state["lm_studio_endpoint"] = validated_endpoint
                 current_key = lm_studio_api_key()
-                cache_key = (
-                    validated_endpoint,
-                    hashlib.sha256(current_key.encode()).hexdigest(),
-                )
                 cached = st.session_state.get("_lm_studio_models_cache")
-                if cached and cached.get("key") == cache_key:
+                if (
+                    cached
+                    and cached.get("endpoint") == validated_endpoint
+                    and hmac.compare_digest(cached.get("api_key", ""), current_key)
+                ):
                     available_models = cached["models"]
                     error_message = cached.get("error")
                 else:
@@ -873,7 +873,8 @@ with st.sidebar:
                         validated_endpoint, current_key
                     )
                     st.session_state["_lm_studio_models_cache"] = {
-                        "key": cache_key,
+                        "endpoint": validated_endpoint,
+                        "api_key": current_key,
                         "models": available_models,
                         "error": error_message,
                     }
