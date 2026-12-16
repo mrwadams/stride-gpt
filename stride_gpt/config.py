@@ -608,5 +608,3 @@ def config_to_model_pair(config: dict[str, Any]):
         return None
     architect = _tier_to_llm_config(config, "architect")
     return ModelPair(worker=worker, architect=architect)
-
-_MYPY_CANARY: int = "deliberate type error for #399, reverted in the next commit"
