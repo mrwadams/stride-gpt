@@ -2,6 +2,8 @@
 
 Orientation for agents (and humans) working in this codebase. Skim the whole file before starting.
 
+Code rules that no tool checks are in [CODING_STANDARDS.md](CODING_STANDARDS.md). Read it before writing or reviewing code.
+
 ## What this project is
 
 STRIDE-GPT is an AI-powered threat modelling tool that produces STRIDE reports for software systems. It ships as **two separate products** with a shared library between them:
