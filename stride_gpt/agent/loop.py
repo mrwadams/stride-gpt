@@ -31,6 +31,7 @@ from stride_gpt.agent.tools import (
 )
 from stride_gpt.core.json_extract import extract_json_object
 from stride_gpt.core.llm import call_llm, call_llm_with_tools
+from stride_gpt.core.prompt_safety import UNTRUSTED_DATA_DIRECTIVE, wrap_untrusted
 from stride_gpt.core.prompts import base_system_prompt
 from stride_gpt.core.schemas import (
     ANALYSED_OUTCOMES,
@@ -933,20 +934,32 @@ def _analyze_subsystem(
     the real conversation — no summarisation, no forced-JSON call on a lossy
     copy of the history.
     """
-    user_prompt = f"""Analyze the "{subsystem_name}" subsystem for STRIDE threats.
-
-Description: {subsystem_description}
-Key files to examine: {', '.join(key_files) if key_files else 'Discover relevant files using search_files and list_directory'}
-Focus areas: {', '.join(focus_areas) if focus_areas else 'All STRIDE categories'}
-
-Start by reading the key files. Use grep to find security-relevant patterns like authentication, authorization, input validation, SQL queries, file operations, secret handling, and network calls. Report each threat with report_threat as you find it, then call finish."""
+    subsystem_context = wrap_untrusted(
+        f"Subsystem: {subsystem_name}\n"
+        f"Description: {subsystem_description}\n"
+        f"Key files to examine: {', '.join(key_files) if key_files else 'Discover relevant files using search_files and list_directory'}\n"
+        f"Focus areas: {', '.join(focus_areas) if focus_areas else 'All STRIDE categories'}",
+        label="subsystem_context",
+    )
+    user_prompt = (
+        f"Analyze this subsystem for STRIDE threats.\n"
+        f"{UNTRUSTED_DATA_DIRECTIVE}\n\n"
+        f"{subsystem_context}\n\n"
+        "Start by reading the key files. Use grep to find security-relevant patterns like "
+        "authentication, authorization, input validation, SQL queries, file operations, secret "
+        "handling, and network calls. Report each threat with report_threat as you find it, "
+        "then call finish."
+    )
 
     if other_subsystems:
         # Issue #264: without this, a worker that follows a call into another
         # subsystem's file re-reports what that subsystem's worker will find.
-        others = "\n".join(
-            f"- {o.name}: {', '.join(o.key_files) if o.key_files else 'no key files listed'}"
-            for o in other_subsystems
+        others = wrap_untrusted(
+            "\n".join(
+                f"- {o.name}: {', '.join(o.key_files) if o.key_files else 'no key files listed'}"
+                for o in other_subsystems
+            ),
+            label="other_subsystems",
         )
         user_prompt += f"""
 

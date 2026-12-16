@@ -16,6 +16,7 @@ from stride_gpt.agent.tools import (
 )
 from stride_gpt.core.json_extract import extract_json_object
 from stride_gpt.core.llm import call_llm
+from stride_gpt.core.prompt_safety import UNTRUSTED_DATA_DIRECTIVE, wrap_untrusted
 from stride_gpt.core.schemas import AnalysisPlan, LLMConfig, Subsystem, TokenUsage
 
 # File patterns that signal interesting subsystems
@@ -86,7 +87,9 @@ Be specific about which files to examine. In each subsystem's focus areas, cover
 2. Data input and validation
 3. Sensitive data handling
 4. External communication
-5. Infrastructure and deployment"""
+5. Infrastructure and deployment
+
+""" + UNTRUSTED_DATA_DIRECTIVE
 
 
 def _directory_overview(target_path: Path) -> str:
@@ -288,13 +291,15 @@ def create_plan(
     else:
         key_files_heading = f"## Key Files Found ({len(key_files)} files)"
 
-    discovery_prompt = f"""Analyze this codebase structure and identify subsystems for STRIDE threat modeling.
-
-## Directory Structure
-{dir_listing}
-
-{key_files_heading}
-{chr(10).join(key_files_shown)}"""
+    structure_block = wrap_untrusted(
+        f"## Directory Structure\n{dir_listing}\n\n{key_files_heading}\n{chr(10).join(key_files_shown)}",
+        label="codebase_structure",
+    )
+    discovery_prompt = (
+        "Analyze this codebase structure and identify subsystems for STRIDE threat modeling.\n"
+        f"{UNTRUSTED_DATA_DIRECTIVE}\n\n"
+        f"{structure_block}"
+    )
 
     json_config = config.model_copy(update={"response_format": AnalysisPlan.model_json_schema()})
     messages = [

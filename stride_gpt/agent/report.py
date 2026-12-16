@@ -10,6 +10,7 @@ from importlib.metadata import version as _package_version
 from pathlib import Path
 from typing import Any
 
+from stride_gpt.core.prompt_safety import fence_markdown_block
 from stride_gpt.core.report_utils import (
     SYSTEMIC_OBSERVATIONS_NOTE,
     detect_extra_columns,
@@ -57,9 +58,7 @@ def render_markdown(report: AnalysisReport) -> str:
     if report.data_flow_diagram:
         lines.append("## Data Flow Diagram")
         lines.append("")
-        lines.append("```mermaid")
-        lines.append(report.data_flow_diagram)
-        lines.append("```")
+        lines.append(fence_markdown_block(report.data_flow_diagram, "mermaid"))
         lines.append("")
 
     # Analysis plan summary
@@ -629,9 +628,7 @@ def render_markdown_from_json(data: dict[str, Any]) -> str:
     if dfd:
         lines.append("## Data Flow Diagram")
         lines.append("")
-        lines.append("```mermaid")
-        lines.append(dfd)
-        lines.append("```")
+        lines.append(fence_markdown_block(dfd, "mermaid"))
         lines.append("")
 
     cross_cutting = data.get("cross_cutting_threats", [])

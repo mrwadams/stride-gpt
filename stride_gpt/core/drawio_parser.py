@@ -6,17 +6,32 @@ always returns raw XML so this is fine in practice.
 """
 from __future__ import annotations
 
+import html as _html
 import re
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as _safe_fromstring
 
+from stride_gpt.core.prompt_safety import UNTRUSTED_DATA_DIRECTIVE, wrap_untrusted
+
 # draw.io saves a cell that carries custom data (Edit Data, a link, a tooltip,
 # C4 shapes) inside one of these wrappers, and moves the cell's id and label
 # onto the wrapper, so the inner <mxCell> has neither.
 _WRAPPER_TAGS = ("object", "UserObject")
 _PLACEHOLDER_RE = re.compile(r"%([^%\s]+)%")
+_HTML_BREAK_RE = re.compile(r"(?i)<br\s*/?>|</(?:div|p|li)>")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_label(raw: str | None) -> str:
+    """Strip HTML tags/entities and collapse newlines in untrusted draw.io labels."""
+    if not raw:
+        return ""
+    text = _HTML_BREAK_RE.sub(" ", raw)
+    text = _HTML_TAG_RE.sub("", text)
+    text = _html.unescape(text)
+    return " ".join(text.split())
 
 
 def _wrapper_label(wrapper: Element) -> str:
@@ -73,7 +88,7 @@ def parse_drawio_xml(xml: str) -> dict:
         wrapper = wrappers.get(c)
         cid = cell_ids[c] = (c if wrapper is None else wrapper).get("id", "")
         label = c.get("value") if wrapper is None else _wrapper_label(wrapper)
-        id_label[cid] = cell_labels[c] = (label or "").strip()
+        id_label[cid] = cell_labels[c] = _clean_label(label)
         id_parent[cid] = c.get("parent", "")
         id_style[cid] = (c.get("style") or "").lower()
 
@@ -156,39 +171,40 @@ def drawio_to_prompt_section(xml: str) -> str:
     if not parsed["components"] and not parsed["connections"]:
         return ""
 
-    lines = [
-        "ARCHITECTURE DIAGRAM (from draw.io):",
-        "The user created the following architecture diagram. Use it as the",
-        "authoritative model of components and data flows when identifying threats.",
-        "",
-    ]
-
+    diagram_lines: list[str] = []
     if parsed["components"]:
-        lines.append("Components:")
+        diagram_lines.append("Components:")
         for comp in parsed["components"]:
             entry = f"  - {comp['label']}"
             if comp["group"]:
                 entry += f"  [zone: {comp['group']}]"
-            lines.append(entry)
-        lines.append("")
+            diagram_lines.append(entry)
+        diagram_lines.append("")
 
     if parsed["connections"]:
-        lines.append("Data Flows:")
+        diagram_lines.append("Data Flows:")
         for conn in parsed["connections"]:
             arrow = f"  {conn['from']} -> {conn['to']}"
             if conn["label"]:
                 arrow += f"  ({conn['label']})"
-            lines.append(arrow)
-        lines.append("")
+            diagram_lines.append(arrow)
+        diagram_lines.append("")
 
     if parsed["trust_boundaries"]:
-        lines.append("Trust Boundaries / Security Zones:")
+        diagram_lines.append("Trust Boundaries / Security Zones:")
         for tb in parsed["trust_boundaries"]:
             members = ", ".join(tb["members"]) if tb["members"] else "—"
-            lines.append(f"  - {tb['name']}: {members}")
-        lines.append("")
+            diagram_lines.append(f"  - {tb['name']}: {members}")
+        diagram_lines.append("")
 
-    return "\n".join(lines)
+    wrapped = wrap_untrusted("\n".join(diagram_lines), label="architecture_diagram")
+    return (
+        "ARCHITECTURE DIAGRAM (from draw.io):\n"
+        "The user created the following architecture diagram. Use it as the\n"
+        "authoritative model of components and data flows when identifying threats.\n"
+        f"{UNTRUSTED_DATA_DIRECTIVE}\n\n"
+        f"{wrapped}\n"
+    )
 
 
 if __name__ == "__main__":
