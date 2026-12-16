@@ -1029,7 +1029,7 @@ def _resolve_provider(model: str) -> tuple[str, str]:
 def analyze(
     path: Annotated[Path, typer.Argument(help="Path to the codebase to analyze.")] = Path(),
     worker_model: Annotated[str | None, typer.Option(help="Worker model — default tier, handles the bulk of calls (e.g. anthropic/claude-sonnet-5-5). A fast, low-cost model usually pays off here. Uses saved config if omitted.")] = None,
-    worker_api_key: Annotated[str | None, typer.Option(envvar="STRIDE_GPT_API_KEY", help="Worker API key.")] = None,
+    worker_api_key: Annotated[str | None, typer.Option(help="Worker API key.")] = None,
     worker_api_base: Annotated[str | None, typer.Option(help="Worker API base URL (LM Studio).")] = None,
     worker_max_tokens: Annotated[int | None, typer.Option(help="Worker per-call output token cap.")] = None,
     architect_model: Annotated[str | None, typer.Option(help="Architect model — used only for the reasoning-heavy moments (planning, cross-cutting synthesis, context summarization). Infrequent but high-leverage; a stronger model is worth the cost. Uses saved config if omitted.")] = None,
@@ -1206,7 +1206,7 @@ def analyze(
 @app.command()
 def quick(
     worker_model: Annotated[str | None, typer.Option(help="Worker model — default tier, handles fallback / retry calls. A fast, low-cost model is usually fine here. Uses saved config if omitted.")] = None,
-    worker_api_key: Annotated[str | None, typer.Option(envvar="STRIDE_GPT_API_KEY", help="Worker API key.")] = None,
+    worker_api_key: Annotated[str | None, typer.Option(help="Worker API key.")] = None,
     worker_api_base: Annotated[str | None, typer.Option(help="Worker API base URL (LM Studio).")] = None,
     worker_max_tokens: Annotated[int | None, typer.Option(help="Worker per-call output token cap.")] = None,
     architect_model: Annotated[str | None, typer.Option(help="Architect model — drives the main single-shot threat-model judgment. A stronger reasoning model is worth the cost here. Uses saved config if omitted.")] = None,
@@ -1441,6 +1441,8 @@ def _build_model_pair(
     Validations (any failure exits before LLM calls):
       - any --architect-* flag without --architect-model
       - --architect-model with --no-architect
+      - custom --worker-api-base / --architect-api-base with a cloud provider
+        without an explicit --*-api-key
       - missing API key for either tier
     """
     from stride_gpt.config import get_api_key
@@ -1461,6 +1463,12 @@ def _build_model_pair(
     # ---- Worker tier ----
     if worker_model:
         worker_provider, worker_model_name = _resolve_provider(worker_model)
+        _reject_implicit_key_for_custom_base(
+            tier_flag_prefix="--worker",
+            provider=worker_provider,
+            api_base=worker_api_base,
+            api_key=worker_api_key,
+        )
         # --worker-model can name a provider the saved config knows nothing
         # about, so the key has to come from that provider, not from whatever
         # is in config.json. Same rule the architect tier already follows.
@@ -1468,13 +1476,19 @@ def _build_model_pair(
     elif saved:
         worker_provider = saved["worker_provider_key"]
         worker_model_name = saved["worker_model"]
-        worker_key = worker_api_key or get_api_key(saved, tier="worker")
         # The saved endpoint and token limit belong to the saved worker model.
         # A --worker-model on the command line uses its provider's defaults.
         if worker_api_base is None:
             worker_api_base = saved.get("worker_api_base")
         if worker_max_tokens is None:
             worker_max_tokens = saved.get("worker_max_tokens")
+        _reject_implicit_key_for_custom_base(
+            tier_flag_prefix="--worker",
+            provider=worker_provider,
+            api_base=worker_api_base,
+            api_key=worker_api_key,
+        )
+        worker_key = worker_api_key or get_api_key(saved, tier="worker")
     else:
         console.print("[red]No --worker-model specified and no saved config. Run stride-gpt to set up.[/red]")
         raise typer.Exit(1)
@@ -1497,6 +1511,12 @@ def _build_model_pair(
         architect = None
     elif architect_model:
         a_provider, a_model_name = _resolve_provider(architect_model)
+        _reject_implicit_key_for_custom_base(
+            tier_flag_prefix="--architect",
+            provider=a_provider,
+            api_base=architect_api_base,
+            api_key=architect_api_key,
+        )
         a_key = architect_api_key or _resolve_explicit_api_key(a_provider) or ""
         if not a_key and a_provider != "LM Studio Server":
             console.print(
@@ -1543,15 +1563,43 @@ def _tier_to_llm_config_from_saved(saved: dict, tier: str):
     )
 
 
+def _reject_implicit_key_for_custom_base(
+    *,
+    tier_flag_prefix: str,
+    provider: str,
+    api_base: str | None,
+    api_key: str | None,
+) -> None:
+    """Refuse to send an environment API key to a custom api_base for a cloud provider."""
+    if api_base and provider != "LM Studio Server" and not api_key:
+        console.print(
+            f"[red]{tier_flag_prefix}-api-base with {provider} requires "
+            f"{tier_flag_prefix}-api-key explicitly so environment credentials "
+            f"are not sent to an arbitrary host.[/red]"
+        )
+        raise typer.Exit(2)
+
+
 def _resolve_explicit_api_key(provider: str) -> str:
-    """Look up an env var key for the given provider, by provider_key."""
+    """Look up an env var key for the given provider, by provider_key.
+
+    Checks the provider's dedicated env var first, then falls back to the
+    generic STRIDE_GPT_API_KEY override for known cloud providers only
+    (never for LM Studio Server or unrecognized providers).
+    """
     import os
 
     from stride_gpt.config import PROVIDERS
 
     for info in PROVIDERS.values():
-        if info.provider_key == provider and info.env_var:
-            return os.environ.get(info.env_var, "")
+        if info.provider_key == provider:
+            if not info.needs_api_key:
+                return ""
+            if info.env_var:
+                key = os.environ.get(info.env_var, "")
+                if key:
+                    return key
+            return os.environ.get("STRIDE_GPT_API_KEY", "")
     return ""
 
 

@@ -136,8 +136,8 @@ class TestGetApiKeyLocalProvider:
 
 
 class TestGetApiKeyWorkerFallback:
-    """The worker tier's last-resort scan of common env vars, used when the
-    provider's own env var is unset (legacy behaviour)."""
+    """The worker tier's fallback to the generic STRIDE_GPT_API_KEY override,
+    and strict refusal to leak another provider's branded env var."""
 
     @staticmethod
     def _clear_all(monkeypatch):
@@ -146,6 +146,10 @@ class TestGetApiKeyWorkerFallback:
             "STRIDE_GPT_API_KEY",
             "OPENAI_API_KEY",
             "GOOGLE_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "OPENROUTER_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
         ):
             monkeypatch.delenv(var, raising=False)
 
@@ -158,10 +162,9 @@ class TestGetApiKeyWorkerFallback:
         monkeypatch.setenv("STRIDE_GPT_API_KEY", "generic-key")
         assert get_api_key(single_tier_config, tier="worker") == "generic-key"
 
-    def test_stride_gpt_key_takes_precedence_in_fallback_chain(
+    def test_stride_gpt_key_used_when_other_provider_var_also_set(
         self, single_tier_config, monkeypatch
     ):
-        # STRIDE_GPT_API_KEY is checked before the provider-branded vars.
         self._clear_all(monkeypatch)
         monkeypatch.setenv("STRIDE_GPT_API_KEY", "first")
         monkeypatch.setenv("OPENAI_API_KEY", "second")
@@ -182,6 +185,50 @@ class TestGetApiKeyWorkerFallback:
     ):
         self._clear_all(monkeypatch)
         assert get_api_key(single_tier_config, tier="worker") == ""
+
+    @pytest.mark.parametrize(
+        "provider",
+        ["DeepSeek", "OpenRouter", "Groq", "Mistral", "Anthropic", "OpenAI", "Google AI"],
+    )
+    def test_does_not_leak_other_provider_keys(self, provider, monkeypatch):
+        """When a cloud provider's own env var is unset, never substitute
+        another vendor's ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY."""
+        self._clear_all(monkeypatch)
+        # Set every other major cloud provider's env var except the target's own.
+        other_vars = {
+            "Anthropic": "ANTHROPIC_API_KEY",
+            "OpenAI": "OPENAI_API_KEY",
+            "Google AI": "GOOGLE_API_KEY",
+        }
+        for other_provider, env_var in other_vars.items():
+            if other_provider != provider:
+                monkeypatch.setenv(env_var, f"secret-{other_provider.lower()}")
+        cfg = {"worker_provider": provider}
+        assert get_api_key(cfg, tier="worker") == ""
+
+    @pytest.mark.parametrize(
+        "provider",
+        ["DeepSeek", "OpenRouter", "Groq", "Mistral"],
+    )
+    def test_cloud_provider_accepts_stride_gpt_api_key_override(self, provider, monkeypatch):
+        self._clear_all(monkeypatch)
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic")
+        cfg = {"worker_provider": provider}
+        assert get_api_key(cfg, tier="worker") == "sk-generic"
+
+    @pytest.mark.parametrize("provider", ["UnknownProvider", "CustomProxy", ""])
+    def test_unknown_provider_never_receives_any_fallback_key(self, provider, monkeypatch):
+        self._clear_all(monkeypatch)
+        monkeypatch.setenv("STRIDE_GPT_API_KEY", "sk-generic")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-oai")
+        monkeypatch.setenv("GOOGLE_API_KEY", "sk-google")
+        cfg = {
+            "worker_provider": provider,
+            "architect_provider": provider,
+        }
+        assert get_api_key(cfg, tier="worker") == ""
+        assert get_api_key(cfg, tier="architect") == ""
 
 
 class TestLoadConfig:
