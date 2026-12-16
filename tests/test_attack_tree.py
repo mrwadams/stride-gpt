@@ -82,8 +82,7 @@ class TestParseAttackTreeResponse:
 
     def test_malformed_json_falls_back_to_mermaid_extraction(self):
         """When the JSON can't be parsed, the parser falls back to pulling the
-        Mermaid block out of the response text rather than raising. The node
-        content from the fenced block survives into the result."""
+        Mermaid block out of the response text without corrupting the header."""
         content = "Here is your tree:\n```mermaid\ngraph TD\n    A1[Root]\n```"
         result = _parse_attack_tree_response(content)
-        assert "A1[Root]" in result
+        assert result == "graph TD\n    A1[Root]"
