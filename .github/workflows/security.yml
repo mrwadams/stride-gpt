@@ -12,20 +12,20 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  pull-requests: write
 
 jobs:
   python-security:
     name: Python Security Analysis
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -33,8 +33,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip uv
-          uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements.lock
-          pip install -r requirements.lock
+          uv export --frozen --no-dev --no-emit-project -o requirements.lock
+          pip install --require-hashes -r requirements.lock
           pip install bandit[toml] pip-audit
 
       - name: Run Bandit security linter
@@ -58,7 +58,7 @@ jobs:
           pip-audit --desc
 
       - name: Upload security reports
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: python-security-reports
@@ -70,15 +70,17 @@ jobs:
   secret-scanning:
     name: Secret Detection
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
@@ -86,6 +88,10 @@ jobs:
   codeql-analysis:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
 
     strategy:
       fail-fast: false
@@ -94,35 +100,37 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           queries: security-extended,security-and-quality
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v4
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{matrix.language}}"
 
   docker-security:
     name: Docker Image Security
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      security-events: write
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build Docker image
         run: docker build -f Dockerfile.ui -t stride-gpt:${{ github.sha }} .
 
-      - name: Run Trivy vulnerability scanner
+      - name: Run Trivy vulnerability scanner (SARIF)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: stride-gpt:${{ github.sha }}
@@ -146,18 +154,19 @@ jobs:
             **/pip/_vendor/bom.cdx.json
 
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v4
-        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           sarif_file: 'trivy-results.sarif'
 
-      - name: Run Trivy in table format
+      - name: Run Trivy vulnerability gate (table)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: stride-gpt:${{ github.sha }}
           format: 'table'
           severity: 'CRITICAL,HIGH,MEDIUM'
           ignore-unfixed: true
+          exit-code: '1'
           skip-files: |
             **/pip/_vendor/bom.cdx.json
 
@@ -165,13 +174,16 @@ jobs:
     name: Dependency Review
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Dependency Review
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
           deny-licenses: GPL-3.0, AGPL-3.0
@@ -179,8 +191,10 @@ jobs:
   security-summary:
     name: Security Scan Summary
     runs-on: ubuntu-latest
-    needs: [python-security, secret-scanning, codeql-analysis]
+    needs: [python-security, secret-scanning, codeql-analysis, docker-security, dependency-review]
     if: always()
+    permissions:
+      contents: read
 
     steps:
       - name: Check security scan results
@@ -188,6 +202,8 @@ jobs:
           PYTHON_SECURITY: ${{ needs.python-security.result }}
           SECRET_SCANNING: ${{ needs.secret-scanning.result }}
           CODEQL_ANALYSIS: ${{ needs.codeql-analysis.result }}
+          DOCKER_SECURITY: ${{ needs.docker-security.result }}
+          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
         run: |
           # The icon has to follow the result. Hardcoding ✅ made a failed scan
           # read as "✅ Secret Scanning: failure", which is how weekly Gitleaks
@@ -207,6 +223,8 @@ jobs:
             echo "$(icon "$PYTHON_SECURITY") Python Security: $PYTHON_SECURITY"
             echo "$(icon "$SECRET_SCANNING") Secret Scanning: $SECRET_SCANNING"
             echo "$(icon "$CODEQL_ANALYSIS") CodeQL Analysis: $CODEQL_ANALYSIS"
+            echo "$(icon "$DOCKER_SECURITY") Docker Security: $DOCKER_SECURITY"
+            echo "$(icon "$DEPENDENCY_REVIEW") Dependency Review: $DEPENDENCY_REVIEW"
             echo ""
             echo "View detailed results in the workflow logs and Security tab."
           } >> "$GITHUB_STEP_SUMMARY"
