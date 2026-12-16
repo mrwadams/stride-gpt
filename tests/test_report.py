@@ -648,10 +648,39 @@ class TestRenderHtml:
     def test_doctype_and_scaffold(self, sample_report: AnalysisReport):
         html = render_html(sample_report)
         assert html.startswith("<!doctype html>")
-        # Pin the exact CDN script tag rather than the bare hostname — CodeQL
-        # otherwise mistakes the substring check for URL allowlist sanitization.
-        assert '<script src="https://cdn.tailwindcss.com">' in html
+        assert "cdn.tailwindcss.com" not in html
+        assert "<style>" in html
+        assert '<meta http-equiv="Content-Security-Policy"' in html
+        # Reports without a DFD must ship zero JavaScript (air-gap ready).
+        assert "<script" not in html
         assert "<title>STRIDE Threat Model" in html
+
+    def test_html_loads_pinned_sri_mermaid_only_when_dfd_present(self, sample_plan, sample_finding):
+        report = AnalysisReport(
+            plan=sample_plan,
+            findings=[sample_finding],
+            data_flow_diagram="flowchart TD\n    user --> api",
+            metadata={},
+        )
+        html = render_html(report)
+        assert "cdn.tailwindcss.com" not in html
+        assert "mermaid@12.4.1/dist/mermaid.min.js" in html
+        assert 'integrity="sha384-' in html
+        assert 'crossorigin="anonymous"' in html
+        assert "securityLevel: 'strict'" in html
+        assert "script-src https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js 'sha256-" in html
+
+    def test_markdown_dfd_fence_neutralizes_triple_backticks(self, sample_plan, sample_finding):
+        hostile_dfd = "flowchart TD\n    a --> b\n```\n![tracker](https://evil.example/p.png)"
+        report = AnalysisReport(
+            plan=sample_plan,
+            findings=[sample_finding],
+            data_flow_diagram=hostile_dfd,
+            metadata={},
+        )
+        for md in (render_markdown(report), render_markdown_from_json(render_json(report))):
+            assert "````mermaid\n" in md
+            assert md.count("````") == 2
 
     def test_target_name_in_header(self, sample_report: AnalysisReport):
         html = render_html(sample_report)
@@ -852,7 +881,7 @@ class TestRenderHtml:
             metadata={},
         )
         html = render_html(report)
-        assert "<script>" not in html.split("<title>")[0]  # not in body
+        assert "<script" not in html.split("<body", 1)[1]
         assert "&lt;script&gt;" in html
 
     def test_quick_report_renders_with_single_subsystem(self, sample_plan):

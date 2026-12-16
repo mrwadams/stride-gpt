@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 
 from stride_gpt.core.llm import call_llm, call_llm_with_image
 from stride_gpt.core.mermaid_utils import clean_json_response, extract_mermaid_code
@@ -171,6 +172,28 @@ def _parse_dfd_response(content: str) -> str:
         return extract_mermaid_code(content, start_keywords=("flowchart", "graph"))
 
 
+_VALID_NODE_ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_RESERVED_MERMAID_IDS = frozenset({
+    "end",
+    "subgraph",
+    "class",
+    "classdef",
+    "click",
+    "style",
+    "linkstyle",
+    "graph",
+    "flowchart",
+})
+
+
+def _is_safe_node_id(raw_id: Any) -> bool:
+    return (
+        isinstance(raw_id, str)
+        and bool(_VALID_NODE_ID_RE.match(raw_id))
+        and raw_id.lower() not in _RESERVED_MERMAID_IDS
+    )
+
+
 def convert_dfd_to_mermaid(dfd_data: dict) -> str:
     """Render the canonical DFD JSON form into Mermaid `flowchart TD` syntax.
 
@@ -186,40 +209,81 @@ def convert_dfd_to_mermaid(dfd_data: dict) -> str:
     edges = dfd_data.get("edges", [])
     boundaries = dfd_data.get("trust_boundaries", []) or []
 
-    # Index nodes for shape lookup + which boundary they live in.
-    node_lookup: dict[str, dict] = {n["id"]: n for n in nodes if "id" in n}
+    # Validate/remap node IDs so hostile IDs cannot inject Mermaid directives
+    # or break out of code fences.
+    used_ids: set[str] = set()
+    safe_id_map: dict[str, str] = {}
+    node_lookup: dict[str, dict] = {}
+    ordered_nodes: list[tuple[str, dict]] = []
+    next_fallback = 0
+    for node in nodes:
+        if not isinstance(node, dict) or "id" not in node:
+            continue
+        raw_id = str(node["id"])
+        if raw_id in safe_id_map:
+            continue
+        if _is_safe_node_id(raw_id) and raw_id not in used_ids:
+            safe_id = raw_id
+        else:
+            while f"n{next_fallback}" in used_ids:
+                next_fallback += 1
+            safe_id = f"n{next_fallback}"
+            next_fallback += 1
+        used_ids.add(safe_id)
+        safe_id_map[raw_id] = safe_id
+        safe_node = {**node, "id": safe_id}
+        node_lookup[safe_id] = safe_node
+        ordered_nodes.append((safe_id, safe_node))
+
     boundary_for: dict[str, int] = {}
     for idx, b in enumerate(boundaries):
-        for nid in b.get("node_ids", []) or []:
-            boundary_for[nid] = idx
+        if not isinstance(b, dict):
+            continue
+        for raw_nid in b.get("node_ids", []) or []:
+            mapped = safe_id_map.get(str(raw_nid))
+            if mapped is not None:
+                boundary_for[mapped] = idx
 
     lines: list[str] = ["flowchart TD"]
 
     # Emit nodes inside their boundary subgraph, then loose nodes outside.
     for idx, boundary in enumerate(boundaries):
+        if not isinstance(boundary, dict):
+            continue
         boundary_name = boundary.get("name", f"Trust Boundary {idx + 1}")
         safe_name = _sanitize_label(boundary_name)
         lines.append(f'    subgraph tb{idx}["{safe_name}"]')
-        for nid in boundary.get("node_ids", []) or []:
-            node = node_lookup.get(nid)
+        for raw_nid in boundary.get("node_ids", []) or []:
+            mapped = safe_id_map.get(str(raw_nid))
+            node = node_lookup.get(mapped) if mapped is not None else None
             if node is None:
                 continue
             lines.append("        " + _render_node(node))
         lines.append("    end")
 
-    for node in nodes:
-        if node.get("id") in boundary_for:
+    for safe_id, node in ordered_nodes:
+        if safe_id in boundary_for:
             continue
         lines.append("    " + _render_node(node))
 
     for edge in edges:
-        src = edge.get("from")
-        dst = edge.get("to")
+        if not isinstance(edge, dict):
+            continue
+        raw_src = edge.get("from")
+        raw_dst = edge.get("to")
+        if not raw_src or not raw_dst:
+            continue
+        src = safe_id_map.get(str(raw_src))
+        dst = safe_id_map.get(str(raw_dst))
+        if src is None:
+            src = str(raw_src) if _is_safe_node_id(raw_src) else None
+        if dst is None:
+            dst = str(raw_dst) if _is_safe_node_id(raw_dst) else None
         if not src or not dst:
             continue
         label = edge.get("label", "")
         if label:
-            lines.append(f'    {src} -->|{_sanitize_label(label)}| {dst}')
+            lines.append(f"    {src} -->|{_sanitize_label(label)}| {dst}")
         else:
             lines.append(f"    {src} --> {dst}")
 
@@ -250,4 +314,4 @@ def _sanitize_label(label: str) -> str:
     them with safe equivalents rather than failing the render.
     """
     cleaned = re.sub(r'["|`]', "'", str(label))
-    return cleaned.replace("\n", " ").strip()
+    return cleaned.replace("\r", " ").replace("\n", " ").strip()
