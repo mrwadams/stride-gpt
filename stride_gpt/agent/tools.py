@@ -12,6 +12,7 @@ import json
 import math
 import os
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -425,6 +426,7 @@ def grep_content(
 
     results: list[dict[str, Any]] = []
 
+    walk_targets: Iterable[tuple[str, list[str], list[str]]]
     if resolved.is_file():
         walk_targets = [(str(resolved.parent), [], [resolved.name])]
     else:

@@ -184,7 +184,8 @@ def _format_entry(entry: dict) -> str:
         return ENTRIES_CUT_MARKER
     if entry["type"] == "symlink":
         return f"{entry['name']} (symlink)"
-    return entry["name"]
+    name: str = entry["name"]
+    return name
 
 
 def _discover_key_files(target_path: Path) -> list[str]:
@@ -333,7 +334,8 @@ def create_plan(
                     focus_areas=["All STRIDE categories"],
                 )
             ],
-            **counts,
+            key_files_found=counts["key_files_found"],
+            key_files_shown=counts["key_files_shown"],
         )
 
     return _build_plan(data, str(target_path)).model_copy(update=counts)

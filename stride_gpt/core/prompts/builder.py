@@ -144,7 +144,7 @@ boundaries.
 
 def create_dfd_prompt(
     app_type: str,
-    authentication: str,
+    authentication: str | list[str],
     internet_facing: str,
     sensitive_data: str,
     app_input: str,
@@ -209,7 +209,7 @@ components that aren't visible in the diagram."""
 
 def create_threat_model_prompt(
     app_type: str,
-    authentication: str,
+    authentication: str | list[str],
     internet_facing: str,
     sensitive_data: str,
     app_input: str,
