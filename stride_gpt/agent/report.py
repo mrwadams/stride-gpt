@@ -477,12 +477,9 @@ def save_quick_report(
     if models is not None:
         metadata["worker_model"] = models.worker.model_name
         metadata["worker_provider"] = models.worker.provider
-        metadata["architect_model"] = (
-            models.architect.model_name if models.architect is not None else None
-        )
-        metadata["architect_provider"] = (
-            models.architect.provider if models.architect is not None else None
-        )
+        architect = models.architect
+        metadata["architect_model"] = architect.model_name if architect is not None else None
+        metadata["architect_provider"] = architect.provider if architect is not None else None
     if app_type_hint:
         metadata["app_type_hint"] = app_type_hint
     metadata["llm_calls"] = output.llm_calls

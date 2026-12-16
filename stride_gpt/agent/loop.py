@@ -531,11 +531,12 @@ def _build_metadata(
     not the findings recorded: a crashed subsystem has a finding too.
     """
     counts = count_outcomes(findings)
+    architect = models.architect
     meta: dict[str, Any] = {
         "worker_model": models.worker.model_name,
         "worker_provider": models.worker.provider,
-        "architect_model": models.architect.model_name if models.architect is not None else None,
-        "architect_provider": models.architect.provider if models.architect is not None else None,
+        "architect_model": architect.model_name if architect is not None else None,
+        "architect_provider": architect.provider if architect is not None else None,
         "app_type": plan.detected_app_type,
         "llm_calls": llm_calls,
         "tool_calls": tool_calls,
