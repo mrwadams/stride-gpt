@@ -26,7 +26,6 @@ constraints = [
     { name = "filelock", specifier = ">=4.3.0" },
     { name = "gitpython", specifier = ">=3.1.62" },
     { name = "h11", specifier = ">=0.16.0" },
-    { name = "litellm", specifier = ">=1.103.1" },
     { name = "pyjwt", specifier = ">=2.15.0" },
     { name = "urllib3", specifier = ">=2.8.0" },
     { name = "zipp", specifier = ">=4.1.0" },
@@ -2557,7 +2556,7 @@ web = [
 requires-dist = [
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "litellm", extras = ["mcp"], specifier = ">=1.40" },
+    { name = "litellm", extras = ["mcp"], specifier = ">=1.106.0" },
     { name = "prompt-toolkit", specifier = ">=3.0" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "python-dotenv", specifier = ">=1.0" },

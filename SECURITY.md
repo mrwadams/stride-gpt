@@ -78,6 +78,7 @@ When deploying STRIDE GPT:
 1. **Dependency Management**
    - Regularly update dependencies to patch security vulnerabilities
    - Review `pyproject.toml` and `uv.lock` for outdated or vulnerable packages
+   - Direct security floors (such as `litellm[mcp]>=1.106.0`) live in `[project.dependencies]` in `pyproject.toml`, so they apply to PyPI wheel installs (`pip install stride-gpt`) as well as lockfile installs. Transitive dependency floors in `[tool.uv] constraint-dependencies` apply to `uv.lock`-backed environments (Docker UI image, Streamlit Community Cloud, and local `uv sync`) and are not emitted into wheel metadata.
    - Automated scanning with `pip-audit` runs on every commit (see Automated Security Scanning section)
 
 2. **Input Validation**

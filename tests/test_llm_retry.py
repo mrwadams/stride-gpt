@@ -7,12 +7,20 @@ so every provider error crashed on the import and nothing was ever retried.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 import litellm
 import pytest
 
 from stride_gpt.core import llm
-from stride_gpt.core.llm import MAX_RETRIES, _build_litellm_kwargs, call_llm
+from stride_gpt.core.llm import (
+    MAX_RETRIES,
+    _build_litellm_kwargs,
+    call_llm,
+    call_llm_with_image,
+    call_llm_with_tools,
+)
 from stride_gpt.core.schemas import LLMConfig
 
 _MESSAGES = [{"role": "user", "content": "hi"}]
@@ -111,10 +119,85 @@ class TestRetries:
         with pytest.raises(litellm.RateLimitError):
             call_llm(_config(), _MESSAGES)
         assert len(calls) == MAX_RETRIES + 1
-        assert sleeps == [2.0, 4.0, 8.0]
+        assert len(sleeps) == MAX_RETRIES
+        # Exponential backoff (2s, 4s, 8s) plus up to 25% jitter.
+        assert 2.0 <= sleeps[0] <= 2.5
+        assert 4.0 <= sleeps[1] <= 5.0
+        assert 8.0 <= sleeps[2] <= 10.0
 
     def test_retry_after_header_sets_the_delay(self, monkeypatch, sleeps):
         error = _error(litellm.RateLimitError, 429, headers={"retry-after": "17"})
         _script(monkeypatch, [error, "ok"])
         call_llm(_config(), _MESSAGES)
         assert sleeps == [17.0]
+
+    def test_retry_after_header_is_case_insensitive_on_plain_dict(self, monkeypatch, sleeps):
+        class _PlainHeaderError(Exception):
+            status_code = 429
+            response = SimpleNamespace(headers={"Retry-After": "12"})
+
+        _script(monkeypatch, [_PlainHeaderError("slow down"), "ok"])
+        assert call_llm(_config(), _MESSAGES).content == "ok"
+        assert sleeps == [12.0]
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            httpx.ConnectError("connection refused"),
+            httpx.ReadTimeout("timed out"),
+            ConnectionResetError("peer reset"),
+            TimeoutError("socket timeout"),
+            litellm.Timeout(message="timed out", model="gpt-6-astra", llm_provider="openai"),
+        ],
+    )
+    def test_network_and_timeout_errors_without_status_code_are_retried(
+        self, monkeypatch, sleeps, exc
+    ):
+        calls = _script(monkeypatch, [exc, "ok"])
+        assert call_llm(_config(), _MESSAGES).content == "ok"
+        assert len(calls) == 2
+        assert len(sleeps) == 1
+
+
+class TestResponseExtraction:
+    @pytest.mark.parametrize(
+        ("provider", "model_name"),
+        [
+            ("Google AI API", "gemini-3.8-flash"),
+            ("Anthropic API", "claude-sonnet-5-5"),
+        ],
+    )
+    def test_extracts_dict_and_object_thinking_blocks(self, monkeypatch, provider, model_name):
+        fake_response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content="Final answer",
+                        thinking_blocks=[
+                            {"type": "thinking", "thinking": "step 1 from dict"},
+                            SimpleNamespace(type="thinking", thinking="step 2 from object"),
+                        ],
+                        provider_specific_fields=None,
+                    )
+                )
+            ],
+            usage=None,
+        )
+        monkeypatch.setattr(litellm, "completion", lambda **kw: fake_response)
+
+        cfg = LLMConfig(provider=provider, model_name=model_name, api_key="sk-test")
+        res = call_llm(cfg, _MESSAGES)
+        assert res.content == "Final answer"
+        assert res.thinking == "step 1 from dict\n\nstep 2 from object"
+
+    def test_empty_choices_raises_value_error(self, monkeypatch):
+        empty = SimpleNamespace(choices=[], usage=None)
+        monkeypatch.setattr(litellm, "completion", lambda **kw: empty)
+        cfg = _config()
+
+        with pytest.raises(ValueError, match="contained no choices"):
+            call_llm(cfg, _MESSAGES)
+        with pytest.raises(ValueError, match="contained no choices"):
+            call_llm_with_tools(cfg, _MESSAGES, tools=[])
+        with pytest.raises(ValueError, match="contained no choices"):
+            call_llm_with_image(cfg, "Describe", "Zm9v")
