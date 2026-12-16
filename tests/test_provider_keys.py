@@ -152,7 +152,36 @@ def test_github_api_key_env_fallback_and_override(session_state, monkeypatch):
     assert provider_keys.resolve_github_api_key() == "ghp_server_env"
 
 
-def test_resolve_lm_studio_uses_endpoint_and_optional_key(session_state):
+def test_resolve_lm_studio_uses_endpoint_and_optional_key(session_state, monkeypatch):
+    monkeypatch.delenv("STRIDE_GPT_ALLOW_CUSTOM_ENDPOINTS", raising=False)
+    monkeypatch.delenv("STRIDE_GPT_LM_STUDIO_HOST", raising=False)
+    session_state.update(
+        {
+            "model_provider": "LM Studio Server",
+            "selected_model": "local",
+            "lm_studio_endpoint": "http://localhost:1234",
+        }
+    )
+    config = provider_keys.resolve_active_llm_config()
+    assert (config.api_base, config.api_key) == ("http://localhost:1234", "not-needed")
+
+
+def test_resolve_lm_studio_returns_none_for_disallowed_endpoint(session_state, monkeypatch):
+    monkeypatch.delenv("STRIDE_GPT_ALLOW_CUSTOM_ENDPOINTS", raising=False)
+    monkeypatch.delenv("STRIDE_GPT_LM_STUDIO_HOST", raising=False)
+    session_state.update(
+        {
+            "model_provider": "LM Studio Server",
+            "selected_model": "local",
+            "lm_studio_endpoint": "http://169.254.169.254/latest/meta-data/",
+        }
+    )
+    assert provider_keys.resolve_active_llm_config() is None
+
+
+def test_resolve_lm_studio_allows_allowlisted_host(session_state, monkeypatch):
+    monkeypatch.delenv("STRIDE_GPT_ALLOW_CUSTOM_ENDPOINTS", raising=False)
+    monkeypatch.setenv("STRIDE_GPT_LM_STUDIO_HOST", "box:1234")
     session_state.update(
         {
             "model_provider": "LM Studio Server",

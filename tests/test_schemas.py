@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from stride_gpt.core.schemas import LLMResponse, SubsystemFinding, TokenUsage
+import pytest
+from pydantic import ValidationError
+
+from stride_gpt.core.schemas import LLMConfig, LLMResponse, SubsystemFinding, TokenUsage
 
 
 class TestTokenUsage:
@@ -115,3 +118,49 @@ class TestSubsystemFindingTokenUsage:
         a.token_usage.record(LLMResponse(content="", prompt_tokens=5, completion_tokens=1))
         assert a.token_usage.total_tokens == 6
         assert b.token_usage.available is False
+
+
+class TestLLMConfigApiBase:
+    @pytest.mark.parametrize(
+        "api_base, expected",
+        [
+            (None, None),
+            ("", None),
+            ("   ", None),
+            ("http://localhost:1234", "http://localhost:1234"),
+            ("https://llm.example.com/v1", "https://llm.example.com/v1"),
+            ("  http://127.0.0.1:1234  ", "http://127.0.0.1:1234"),
+            ("http://[::1]:1234", "http://[::1]:1234"),
+        ],
+    )
+    def test_valid_and_empty_api_base(self, api_base, expected):
+        cfg = LLMConfig(
+            provider="LM Studio Server",
+            model_name="local",
+            api_key="not-needed",
+            api_base=api_base,
+        )
+        assert cfg.api_base == expected
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "file:///etc/passwd",
+            "ftp://localhost:1234",
+            "javascript:alert(1)",
+            "localhost:1234",
+            "http://",
+            "https:///v1",
+            "http://user:pass@localhost:1234",
+            "https://token@localhost:1234",
+            "http://localhost:notaport",
+        ],
+    )
+    def test_rejects_unsafe_or_malformed_api_base(self, bad_url):
+        with pytest.raises(ValidationError):
+            LLMConfig(
+                provider="LM Studio Server",
+                model_name="local",
+                api_key="not-needed",
+                api_base=bad_url,
+            )

@@ -10,12 +10,12 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import base64
+import hmac
 import html
 import os
 import re
 from collections import defaultdict
 
-import requests
 import streamlit as st
 import streamlit.components.v1 as components
 import tiktoken
@@ -25,8 +25,8 @@ from dotenv import load_dotenv
 from dread import create_dread_assessment_prompt, dread_json_to_markdown
 from github import Github, GithubException
 from github_url import parse_github_repo_url
+from lm_studio import fetch_lm_studio_models, validate_lm_studio_endpoint
 from mitigations import create_mitigations_prompt
-from openai import OpenAI
 from provider_keys import (
     PROVIDER_API_KEY_STATE,
     has_server_api_key,
@@ -306,29 +306,10 @@ def render_guided_description_builder(*, wrap_in_expander=False):
 
 # Function to get available models from LM Studio Server
 def get_lm_studio_models(endpoint, api_key):
-    try:
-        client = OpenAI(base_url=f"{endpoint}/v1", api_key=api_key)
-        models = client.models.list()
-        return [model.id for model in models.data]
-    except requests.exceptions.ConnectionError:
-        st.error(
-            """Unable to connect to LM Studio Server. Please ensure:
-1. LM Studio is running and the local server is started
-2. The endpoint URL is correct (default: http://localhost:1234)
-3. No firewall is blocking the connection"""
-        )
-        return ["local-model"]
-    except Exception as e:
-        st.error(
-            f"""Error fetching models from LM Studio Server: {e}
-
-Please check:
-1. LM Studio is properly configured and running
-2. You have loaded a model in LM Studio
-3. The server is running in local inference mode
-4. If using authentication, verify your API key is correct"""
-        )
-        return ["local-model"]
+    models, error_message = fetch_lm_studio_models(endpoint, api_key)
+    if error_message:
+        st.error(error_message)
+    return models
 
 
 
@@ -869,26 +850,52 @@ with st.sidebar:
         # provider changes. Stored even when empty, so a cleared key is dropped.
         st.session_state["lm_studio_api_key"] = lm_studio_key_input
 
+        available_models = ["local-model"]
         if lm_studio_endpoint:
-            if not lm_studio_endpoint.startswith(("http://", "https://")):
-                st.error("Endpoint URL must start with http:// or https://")
+            try:
+                validated_endpoint = validate_lm_studio_endpoint(lm_studio_endpoint)
+            except ValueError as exc:
+                st.error(str(exc))
+                st.session_state.pop("_lm_studio_models_cache", None)
             else:
-                st.session_state["lm_studio_endpoint"] = lm_studio_endpoint
-                available_models = get_lm_studio_models(lm_studio_endpoint, lm_studio_api_key())
+                st.session_state["lm_studio_endpoint"] = validated_endpoint
+                current_key = lm_studio_api_key()
+                cached = st.session_state.get("_lm_studio_models_cache")
+                if (
+                    cached
+                    and cached.get("endpoint") == validated_endpoint
+                    and hmac.compare_digest(cached.get("api_key", ""), current_key)
+                ):
+                    available_models = cached["models"]
+                    error_message = cached.get("error")
+                else:
+                    available_models, error_message = fetch_lm_studio_models(
+                        validated_endpoint, current_key
+                    )
+                    st.session_state["_lm_studio_models_cache"] = {
+                        "endpoint": validated_endpoint,
+                        "api_key": current_key,
+                        "models": available_models,
+                        "error": error_message,
+                    }
+                if error_message:
+                    st.error(error_message)
 
         # Not assigned: the widget's `key` writes to st.session_state, and the
         # value is read back from there further down. The old local was dead --
         # reassigned from session state before anything read it.
         st.selectbox(
             "Select the model you would like to use:",
-            (
-                available_models
-                if lm_studio_endpoint and lm_studio_endpoint.startswith(("http://", "https://"))
-                else ["local-model"]
-            ),
+            available_models,
             key="selected_model",
             on_change=on_model_selection_change,
             help="Select a model from your local LM Studio Server. If you don't see any models, make sure LM Studio Server is running with models loaded.",
+        )
+        st.button(
+            "Refresh models",
+            key="refresh_lm_studio_models",
+            on_click=lambda: st.session_state.pop("_lm_studio_models_cache", None),
+            help="Re-query your LM Studio Server for loaded models.",
         )
     else:
         # --- Cloud providers: generic rendering from registry ---

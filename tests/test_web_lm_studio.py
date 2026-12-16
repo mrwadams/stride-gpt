@@ -111,3 +111,30 @@ def test_unreachable_server_falls_back_to_local_model(app):
     _text_input(app, ENDPOINT_FIELD).input("http://127.0.0.1:9").run()
     assert [e for e in app.error if "LM Studio Server" in e.value]
     assert _model_options(app) == ["local-model"]
+
+
+def test_unrelated_rerun_uses_cache_and_refresh_button_refetches(app, lm_studio):
+    calls_after_init = len(lm_studio.auth)
+    # An unrelated rerun must not re-query /v1/models.
+    app.run()
+    assert len(lm_studio.auth) == calls_after_init
+    assert _model_options(app) == ["model-a", "model-b"]
+
+    # Clicking "Refresh models" clears the cache and queries again.
+    app.button(key="refresh_lm_studio_models").click().run()
+    assert len(lm_studio.auth) == calls_after_init + 1
+    assert _model_options(app) == ["model-a", "model-b"]
+
+
+def test_blocked_endpoint_shows_error_and_is_not_stored(app, lm_studio):
+    calls_before = len(lm_studio.auth)
+
+    _text_input(app, ENDPOINT_FIELD).input("http://169.254.169.254/latest/meta-data/").run()
+
+    assert len(lm_studio.auth) == calls_before
+    assert any(
+        "LM Studio Server" in e.value and "STRIDE_GPT_LM_STUDIO_HOST" in e.value
+        for e in app.error
+    )
+    assert _model_options(app) == ["local-model"]
+    assert "169.254.169.254" not in app.session_state.get("lm_studio_endpoint", "")

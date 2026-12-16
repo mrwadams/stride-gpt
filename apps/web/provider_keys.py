@@ -98,8 +98,14 @@ def resolve_active_llm_config(*, response_format="text"):
 
     api_base = None
     if provider == "LM Studio Server":
+        from lm_studio import validate_lm_studio_endpoint
+
         api_key = lm_studio_api_key()
-        api_base = st.session_state.get("lm_studio_endpoint", "http://localhost:1234")
+        raw_api_base = st.session_state.get("lm_studio_endpoint", "http://localhost:1234")
+        try:
+            api_base = validate_lm_studio_endpoint(raw_api_base)
+        except ValueError:
+            return None
     else:
         if provider not in PROVIDER_API_KEY_STATE:
             return None
