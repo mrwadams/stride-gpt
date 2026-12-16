@@ -589,6 +589,10 @@ class TestGrepContent:
             "((a{1000}){1000}){1000}",
             "((a{2,}){1000}){1000}",
             "((a{1000,2000}){1000}){1000}",
+            "((a{1,1000}){1,1000}){1,1000}",
+            "a{0,100000}",
+            "a{,100000}",
+            "a{1,1000}",
             "a{0}((b{1000}){1000})",
             r"(a\\{1000}){1000}",
         ],
@@ -608,12 +612,31 @@ class TestGrepContent:
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
             r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}",
             "[A-Za-z0-9]{40}",
-            "((a{1,1000}){1,1000}){1,1000}",
             r"\{1000\}\{1000\}",
         ],
     )
     def test_ordinary_counted_repeats_run(self, sandbox_dir: Path, pattern: str):
         assert isinstance(json.loads(grep_content(sandbox_dir, pattern)), list)
+
+    def test_skips_oversized_and_binary_database_files(self, sandbox_dir: Path, monkeypatch):
+        monkeypatch.setattr("stride_gpt.agent.tools.MAX_GREP_FILE_BYTES", 500)
+        (sandbox_dir / "huge.log").write_text("MATCH_TOKEN\n" * 100)
+        (sandbox_dir / "store.sqlite").write_text("MATCH_TOKEN\n")
+        (sandbox_dir / "nul.dat").write_bytes(b"MATCH_TOKEN\x00binary")
+        (sandbox_dir / "small.sql").write_text("SELECT 'MATCH_TOKEN';\n")
+
+        result = json.loads(grep_content(sandbox_dir, "MATCH_TOKEN"))
+        assert [r["file"] for r in result] == ["small.sql"]
+
+    def test_read_file_refuses_oversized_and_binary_files(self, sandbox_dir: Path, monkeypatch):
+        monkeypatch.setattr("stride_gpt.agent.tools.MAX_RAW_FILE_BYTES", 200)
+        (sandbox_dir / "huge.txt").write_text("a" * 300)
+        (sandbox_dir / "bin.dat").write_bytes(b"\x00\x01\x02binary")
+
+        oversized = read_file(sandbox_dir, "huge.txt")
+        binary = read_file(sandbox_dir, "bin.dat")
+        assert oversized.startswith("Error: file too large")
+        assert binary.startswith("Error: binary file")
 
     def test_symlink_escape_blocked(self, sandbox_dir: Path, tmp_path_factory):
         """A symlinked file pointing outside the root must not be read. read_file
@@ -763,13 +786,24 @@ class TestGrepTimeLimit:
         assert time.monotonic() - started < 1
         assert result[0]["incomplete"] is True
 
-    def test_remaining_time_is_never_negative(self, sandbox_dir: Path, monkeypatch):
-        """`regex` treats a negative timeout as no timeout at all, so an
-        overrun deadline must reach it as zero. Stubbed because the regression
-        this guards against is a hang."""
+    def test_outer_loop_stops_when_deadline_already_passed(self, sandbox_dir: Path, monkeypatch):
+        """Expired deadlines stop the outer file loop before reading more files."""
         monkeypatch.setattr("stride_gpt.agent.tools.GREP_DEADLINE_SECONDS", -1)
         (sandbox_dir / "two.txt").write_text("one\ntwo\n")
+        result = json.loads(grep_content(sandbox_dir, "one", path="two.txt"))
+        assert result[0]["incomplete"] is True
+
+    def test_remaining_time_is_never_negative(self, sandbox_dir: Path, monkeypatch):
+        """`regex` treats a negative timeout as no timeout at all, so a deadline
+        that expires between opening the file and calling search() must reach
+        search() as zero."""
+        (sandbox_dir / "two.txt").write_text("one\ntwo\n")
         seen: list[float] = []
+        # 1st call computes deadline (t=10 + 1 = 11); 2nd call passes outer loop
+        # check (t=10.5 < 11); 3rd call inside search() is past deadline (t=12).
+        ticks = iter([10.0, 10.5, 12.0])
+        monkeypatch.setattr("stride_gpt.agent.tools.GREP_DEADLINE_SECONDS", 1.0)
+        monkeypatch.setattr("stride_gpt.agent.tools.time.monotonic", lambda: next(ticks, 12.0))
 
         class Recorder:
             def search(self, _line: str, timeout: float):

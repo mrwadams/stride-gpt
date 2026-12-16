@@ -19,7 +19,7 @@ from stride_gpt.agent.tools import AGENT_TOOLS, execute_tool
 from stride_gpt.core.json_extract import extract_json_object
 from stride_gpt.core.llm import call_llm, call_llm_with_tools
 from stride_gpt.core.prompts import quick_base_prompt
-from stride_gpt.core.schemas import LLMConfig, ModelPair, ThreatModelOutput
+from stride_gpt.core.schemas import LLMConfig, ModelPair, ThreatModelOutput, TokenUsage
 
 # Quick analysis only gets the reference-card tools — no filesystem since
 # there's no codebase to explore.
@@ -38,9 +38,9 @@ def run_quick_analysis(
     """Produce a STRIDE threat model from an application description.
 
     Args:
-        models: Worker + optional architect LLM configuration. The main
-            single-shot threat-model judgment uses the architect tier
-            (reasoning-heavy); the JSON-coercion retry uses the worker.
+        models: Worker + optional architect LLM configuration. All quick
+            analysis turns (including the forced-JSON retry) use the architect
+            tier via ``models.for_architect()``.
         app_description: Free-form description of the application to model.
         hint: Optional declared application type (``"Web application"`` /
             ``"Generative AI application"`` / ``"Agentic AI application"``).
@@ -64,6 +64,7 @@ def run_quick_analysis(
     llm_calls = 0
     tool_calls = 0
     tools_used: dict[str, int] = {}
+    token_usage = TokenUsage()
     # Cache load_reference results so the model doesn't waste turns calling
     # the same card twice. Card content is idempotent so the cache is safe.
     tool_cache: dict[str, str] = {}
@@ -79,6 +80,7 @@ def run_quick_analysis(
     while llm_calls < max_llm_calls - 1:
         response = call_llm_with_tools(models.for_architect(), messages, QUICK_TOOLS)
         llm_calls += 1
+        token_usage.record(response)
 
         if response.tool_calls:
             messages.append({
@@ -115,12 +117,18 @@ def run_quick_analysis(
         # No tool calls — model produced (or attempted) the final JSON.
         parsed = _parse_threat_model(response.content)
         if parsed is None:
-            # JSON parse failed — one retry with forced JSON mode.
-            parsed = _retry_as_json(models.worker, messages)
+            # Keep the architect's failed output in the conversation so the
+            # forced-JSON retry reformats it instead of starting from scratch.
+            if (response.content or "").strip():
+                messages.append({"role": "assistant", "content": response.content})
+            parsed = _retry_as_json(models.for_architect(), messages, usage=token_usage)
             llm_calls += 1
-        return _attach_counts(parsed, llm_calls, tool_calls, tools_used, loaded_refs)
+        return _attach_counts(
+            parsed, llm_calls, tool_calls, tools_used, loaded_refs, token_usage
+        )
 
-    # Out of agent turns before getting a final JSON — coerce one last attempt.
+    # Out of agent turns before getting a final JSON — coerce one last attempt
+    # on the architect tier (don't silently downgrade to the worker model).
     messages.append({
         "role": "user",
         "content": (
@@ -129,9 +137,11 @@ def run_quick_analysis(
             "Do not call any more tools."
         ),
     })
-    parsed = _retry_as_json(models.worker, messages)
+    parsed = _retry_as_json(models.for_architect(), messages, usage=token_usage)
     llm_calls += 1
-    return _attach_counts(parsed, llm_calls, tool_calls, tools_used, loaded_refs)
+    return _attach_counts(
+        parsed, llm_calls, tool_calls, tools_used, loaded_refs, token_usage
+    )
 
 
 def _attach_counts(
@@ -140,11 +150,14 @@ def _attach_counts(
     tool_calls: int,
     tools_used: dict[str, int],
     loaded_refs: set[str],
+    token_usage: TokenUsage | None = None,
 ) -> ThreatModelOutput:
     output.llm_calls = llm_calls
     output.tool_calls = tool_calls
     output.tools_used = tools_used
     output.references_loaded = sorted(loaded_refs)
+    if token_usage is not None:
+        output.token_usage = token_usage
     return output
 
 
@@ -162,15 +175,37 @@ def _build_user_content(app_description: str, hint: str | None) -> str:
 def _parse_threat_model(content: str) -> ThreatModelOutput | None:
     """Extract a ThreatModelOutput from model text. Returns None on failure."""
     data = extract_json_object(content)
-    if data is None:
+    if not isinstance(data, dict):
         return None
+    raw_threats = data.get("threat_model")
+    if raw_threats is None and "threats" in data:
+        raw_threats = data["threats"]
+    if not isinstance(raw_threats, list):
+        return None
+    threats = [t for t in raw_threats if isinstance(t, dict)]
+    if raw_threats and not threats:
+        return None
+
+    raw_suggestions = data.get("improvement_suggestions")
+    if isinstance(raw_suggestions, str):
+        suggestions = [raw_suggestions] if raw_suggestions.strip() else []
+    elif isinstance(raw_suggestions, list):
+        suggestions = [str(s) for s in raw_suggestions if s is not None]
+    else:
+        suggestions = []
+
     return ThreatModelOutput(
-        threat_model=data.get("threat_model", []),
-        improvement_suggestions=data.get("improvement_suggestions", []),
+        threat_model=threats,
+        improvement_suggestions=suggestions,
     )
 
 
-def _retry_as_json(config: LLMConfig, messages: list[dict]) -> ThreatModelOutput:
+def _retry_as_json(
+    config: LLMConfig,
+    messages: list[dict],
+    *,
+    usage: TokenUsage | None = None,
+) -> ThreatModelOutput:
     """Retry with forced JSON mode after a parse failure.
 
     A plain call can't carry function-calling metadata, so the conversation is
@@ -188,6 +223,8 @@ def _retry_as_json(config: LLMConfig, messages: list[dict]) -> ThreatModelOutput
     ])
     json_config = config.model_copy(update={"response_format": "json"})
     response = call_llm(json_config, clean)
+    if usage is not None:
+        usage.record(response)
     parsed = _parse_threat_model(response.content)
     if parsed is not None:
         return parsed

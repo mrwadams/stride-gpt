@@ -280,20 +280,29 @@ def redact_path(p: Path | str) -> str:
     except Exception:
         return _redact_textually(raw)
 
-    cwd = Path.cwd().resolve()
+    try:
+        cwd: Path | None = Path.cwd().resolve()
+    except (OSError, RuntimeError):
+        cwd = None
+
+    if cwd is not None:
+        try:
+            rel = resolved.relative_to(cwd)
+            return "./" + rel.as_posix() if str(rel) != "." else "./"
+        except ValueError:
+            pass
 
     try:
-        rel = resolved.relative_to(cwd)
-        return "./" + rel.as_posix() if str(rel) != "." else "./"
-    except ValueError:
-        pass
+        home_str = os.environ.get("HOME") or str(Path.home())
+    except (OSError, RuntimeError):
+        home_str = ""
 
-    home_str = os.environ.get("HOME") or str(Path.home())
-
-    try:
-        home = Path(home_str).resolve()
-    except OSError:
-        home = None
+    home: Path | None = None
+    if home_str:
+        try:
+            home = Path(home_str).resolve()
+        except (OSError, RuntimeError):
+            home = None
 
     if home is not None:
         try:
@@ -303,6 +312,26 @@ def redact_path(p: Path | str) -> str:
             pass
 
     return str(resolved)
+
+
+def _redact_member_path(raw: str) -> str:
+    """Serialisation-safe form of a repo-member path (key_files, files_analyzed, evidence.path).
+
+    Already repo-relative paths are normalised without resolving against
+    ``Path.cwd()``: otherwise a coincidental symlink in ``cwd`` (unrelated to
+    the analysed target) corrupts ``src/auth.py`` into ``~/...`` or an absolute
+    path that :func:`restore_checkpoint_paths` cannot invert. Absolute paths
+    (or paths with ``~``, null bytes, or ``..``) still go through
+    :func:`redact_path`.
+    """
+    if not raw:
+        return raw
+    if "\x00" in raw or raw.startswith("~"):
+        return redact_path(raw)
+    path = Path(raw)
+    if path.is_absolute() or ".." in path.parts:
+        return redact_path(raw)
+    return normalise_path(raw)
 
 # ---------------------------------------------------------------------------
 # Config hash
@@ -407,13 +436,13 @@ def _sibling_path(output: Path, suffix: str) -> Path:
 
 
 def _redact_subsystem(sub: Subsystem) -> Subsystem:
-    return sub.model_copy(update={"key_files": [redact_path(f) for f in sub.key_files]})
+    return sub.model_copy(update={"key_files": [_redact_member_path(f) for f in sub.key_files]})
 
 
 def _redact_finding(finding: SubsystemFinding) -> SubsystemFinding:
     return finding.model_copy(
         update={
-            "files_analyzed": [redact_path(f) for f in finding.files_analyzed],
+            "files_analyzed": [_redact_member_path(f) for f in finding.files_analyzed],
             "threats": [_redact_threat(t) for t in finding.threats],
         }
     )
@@ -434,7 +463,7 @@ def _redact_threat(threat: dict) -> dict:
         if not isinstance(item, dict):
             continue
         if isinstance(item.get("path"), str) and item["path"]:
-            item["path"] = redact_path(item["path"])
+            item["path"] = _redact_member_path(item["path"])
         elif isinstance(item.get("snippet"), str):
             # Malformed evidence: the snippet is the model's raw text, not code.
             item["snippet"] = _redact_text(item["snippet"])
@@ -626,6 +655,7 @@ def build_quick_manifest(
     references_loaded: list[str],
     llm_calls: int,
     tool_calls: int,
+    token_usage: TokenUsage | None = None,
 ) -> RunManifest:
     """Assemble the manifest for a /quick run.
 
@@ -643,6 +673,7 @@ def build_quick_manifest(
         subsystem_outcomes={},
         llm_calls=llm_calls,
         tool_calls=tool_calls,
+        token_usage_total=token_usage if token_usage is not None else TokenUsage(),
     )
     return RunManifest(
         stride_gpt_version=_stride_gpt_version(),

@@ -358,10 +358,10 @@ class TestResumedRunLooksLikeAnUninterruptedOne:
             outcome="completed",
         )
         _write_checkpoint_for(tmp_path, checkpoint_path, findings=[reused_finding])
-        # The stored checkpoint really is redacted — otherwise this test would
-        # pass for the wrong reason.
+        # Repo-relative member paths stay normalised without resolving against
+        # cwd, while target_path is redacted.
         stored = json.loads(checkpoint_path.read_text())
-        assert stored["findings"][0]["files_analyzed"] == ["./src/auth.py"]
+        assert stored["findings"][0]["files_analyzed"] == ["src/auth.py"]
 
         output_path = tmp_path / "report.md"
         with ScriptedLLM([_DFD]):

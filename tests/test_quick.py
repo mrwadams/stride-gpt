@@ -245,6 +245,18 @@ class TestParseThreatModel:
     def test_invalid_returns_none(self):
         assert _parse_threat_model("not json at all") is None
 
+    def test_non_list_threat_model_returns_none(self):
+        assert _parse_threat_model('{"threat_model": "not a list"}') is None
+        assert _parse_threat_model('{"threat_model": ["not a dict"]}') is None
+
+    def test_accepts_threats_fallback_key_and_string_suggestion(self):
+        out = _parse_threat_model(
+            '{"threats": [{"Threat Type": "Spoofing"}], "improvement_suggestions": "Add MFA"}'
+        )
+        assert out is not None
+        assert out.threat_model == [{"Threat Type": "Spoofing"}]
+        assert out.improvement_suggestions == ["Add MFA"]
+
 
 class TestFlattenForPlainCall:
     def test_tool_results_become_text_in_a_valid_conversation(self):
@@ -286,25 +298,60 @@ class TestFlattenForPlainCall:
 class TestTierRouting:
     @patch("stride_gpt.agent.quick.call_llm")
     @patch("stride_gpt.agent.quick.call_llm_with_tools")
-    def test_main_call_uses_architect_retry_uses_worker(
+    def test_main_and_retry_calls_stay_on_architect(
         self, mock_tools, mock_llm, tiered_pair,
     ):
-        """The main single-shot judgment hits the architect tier. If JSON
-        parse fails, the retry hits the worker tier (same task, stricter
-        formatting — no reason to escalate)."""
+        """Both the tool-using turns and the forced-JSON retry must stay on the
+        architect tier instead of silently downgrading to the worker model, and
+        the architect's unparsed draft must be preserved in the retry history."""
         mock_tools.return_value = LLMResponse(
-            content="not parseable",
+            content="Detailed prose threat analysis that forgot JSON braces.",
             thinking=None, reasoning=None, model="t", tool_calls=None,
+            prompt_tokens=100, completion_tokens=50,
         )
         mock_llm.return_value = LLMResponse(
             content=json.dumps({"threat_model": [], "improvement_suggestions": []}),
             thinking=None, reasoning=None, model="t",
+            prompt_tokens=120, completion_tokens=30,
         )
 
-        run_quick_analysis(tiered_pair, "Anything.")
+        out = run_quick_analysis(tiered_pair, "Anything.")
 
         assert mock_tools.call_args.args[0].model_name == tiered_pair.architect.model_name
-        assert mock_llm.call_args.args[0].model_name == tiered_pair.worker.model_name
+        assert mock_llm.call_args.args[0].model_name == tiered_pair.architect.model_name
+        retry_messages = mock_llm.call_args.args[1]
+        assert any(
+            m["role"] == "assistant"
+            and "Detailed prose threat analysis" in m["content"]
+            for m in retry_messages
+        )
+        assert out.token_usage.available is True
+        assert out.token_usage.prompt_tokens == 220
+        assert out.token_usage.completion_tokens == 80
+
+    @patch("stride_gpt.agent.quick.call_llm")
+    @patch("stride_gpt.agent.quick.call_llm_with_tools")
+    def test_cap_hit_forced_json_stays_on_architect(
+        self, mock_tools, mock_llm, tiered_pair,
+    ):
+        looper = LLMResponse(
+            content="",
+            thinking=None, reasoning=None, model="t",
+            tool_calls=[ToolCallResult(id="tc", function_name="load_reference", arguments={"name": "genai"})],
+            prompt_tokens=80, completion_tokens=20,
+        )
+        mock_tools.return_value = looper
+        mock_llm.return_value = LLMResponse(
+            content=json.dumps({"threat_model": [], "improvement_suggestions": []}),
+            thinking=None, reasoning=None, model="t",
+            prompt_tokens=90, completion_tokens=40,
+        )
+
+        out = run_quick_analysis(tiered_pair, "A RAG app.", max_llm_calls=2)
+
+        assert mock_llm.call_args.args[0].model_name == tiered_pair.architect.model_name
+        assert out.token_usage.prompt_tokens == 170
+        assert out.token_usage.completion_tokens == 60
 
     @patch("stride_gpt.agent.quick.call_llm")
     @patch("stride_gpt.agent.quick.call_llm_with_tools")
