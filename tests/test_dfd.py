@@ -156,14 +156,10 @@ class TestParseDfdResponse:
 
     def test_mermaid_fallback_when_json_fails(self):
         # Model emitted raw Mermaid instead of JSON — fallback should extract
-        # the diagram code (`clean_mermaid_syntax` is best-effort and adds
-        # default-label brackets, matching the attack-tree path's behaviour).
+        # clean, valid Mermaid without corrupting the diagram header or nodes.
         content = "```mermaid\nflowchart TD\n    a-->b\n```"
         result = _parse_dfd_response(content)
-        # Fallback returned the body of the fence, not the original wrapped text.
-        assert "```" not in result
-        assert "a" in result and "b" in result
-        assert "flowchart" in result
+        assert result == "flowchart TD\n    a --> b"
 
 
 # ---------------------------------------------------------------------------
