@@ -80,14 +80,25 @@ HELP_TEXT = """
   [cyan]/help[/cyan]                Show this help
   [cyan]/quit[/cyan]                Exit
 
-[bold]Flags[/bold] (for /analyze, /quick, /reports):
+[bold]Flags[/bold] (for /analyze):
   [cyan]-o, --output[/cyan] <path>    Save report to file
   [cyan]-f, --format[/cyan] <fmt>     Output format: markdown (default), json, sarif, html
   [cyan]-y, --yes[/cyan]              Auto-approve the analysis plan
-
-[bold]Flags[/bold] (for /analyze only):
   [cyan]--resume[/cyan] <checkpoint>  Resume an interrupted run (written next to -o as <stem>.checkpoint.json)
   [cyan]--force[/cyan]                With --resume, proceed despite a dirty tree or missing git SHA
+
+[bold]Flags[/bold] (for /quick):
+  [cyan]-i, --input[/cyan] <path>     Read the description from a file
+  [cyan]-o, --output[/cyan] <path>    Save report to file
+  [cyan]-t, --type[/cyan] <hint>      Optional application type hint (e.g. web, genai, agentic)
+  [cyan]-f, --format[/cyan] <fmt>     Output format: markdown (default) or html
+
+[bold]Flags[/bold] (for /reports):
+  [cyan]<number>[/cyan]               View report by its number in the list
+  [cyan]--quick[/cyan]                List or view /quick reports instead of /analyze reports
+  [cyan]--all[/cyan]                  List or view all reports
+  [cyan]-o, --output[/cyan] <path>    Export the selected report to file
+  [cyan]-f, --format[/cyan] <fmt>     Export format: markdown (default), json, sarif, html
 
 [bold]Examples:[/bold]
   [cyan]/analyze .[/cyan]                          Analyze current directory
