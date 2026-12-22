@@ -14,8 +14,6 @@ RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     rm -rf /var/lib/apt/lists/*
 
-COPY --from=uv-bin /uv /usr/local/bin/uv
-
 RUN groupadd --gid 1000 appuser && \
     useradd --uid 1000 --gid 1000 -ms /bin/bash appuser && \
     pip install --no-cache-dir --upgrade pip && \
@@ -33,7 +31,9 @@ COPY --chown=appuser:appuser pyproject.toml uv.lock /home/appuser/
 
 USER appuser
 
-RUN python -m venv ${VIRTUAL_ENV} && \
+# Only the lockfile export needs uv. Keep it out of the runtime image.
+RUN --mount=type=bind,from=uv-bin,source=/uv,target=/usr/local/bin/uv \
+    python -m venv ${VIRTUAL_ENV} && \
     ${VIRTUAL_ENV}/bin/pip install --no-cache-dir --upgrade pip && \
     uv export --frozen --no-dev --no-emit-project \
         -o /tmp/requirements.lock && \
