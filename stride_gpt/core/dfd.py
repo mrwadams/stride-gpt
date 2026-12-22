@@ -189,7 +189,7 @@ _RESERVED_MERMAID_IDS = frozenset({
 def _is_safe_node_id(raw_id: Any) -> bool:
     return (
         isinstance(raw_id, str)
-        and bool(_VALID_NODE_ID_RE.match(raw_id))
+        and bool(_VALID_NODE_ID_RE.fullmatch(raw_id))
         and raw_id.lower() not in _RESERVED_MERMAID_IDS
     )
 

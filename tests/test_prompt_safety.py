@@ -157,6 +157,21 @@ class TestDrawioAndDfdHardening:
         assert "user -->|Call| n0" in mermaid
         assert "Injected" not in mermaid
 
+    def test_dfd_rejects_trailing_newlines_in_ids_and_endpoints(self):
+        diagram = convert_dfd_to_mermaid({
+            "nodes": [
+                {"id": "api\n", "label": "Portal", "type": "process"},
+                {"id": "db", "label": "DB", "type": "data_store"},
+            ],
+            "edges": [
+                {"from": "api\n", "to": "db", "label": "Read"},
+                {"from": "db", "to": "missing\n", "label": "Bad"},
+            ],
+        })
+        assert 'n0(("Portal"))' in diagram
+        assert "n0 -->|Read| db" in diagram
+        assert "Bad" not in diagram
+
     def test_dfd_to_prompt_section_expands_fence_for_backticks(self):
         section = dfd_to_prompt_section("flowchart TD\n    a --> b\n```\ninjected")
         assert "````mermaid" in section
