@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json as _json
+import random
 import re
 import time
 from typing import TypedDict
 
+import httpx
 import litellm
 
 from stride_gpt.core.schemas import LLMConfig, LLMResponse, ToolCallResult
@@ -14,7 +16,6 @@ from stride_gpt.models import (
     get_litellm_prefix,
     get_model,
     get_provider_by_key,
-    model_supports_thinking,
     model_uses_completion_tokens,
 )
 
@@ -74,7 +75,14 @@ def call_llm_with_image(
 def _build_litellm_kwargs(config: LLMConfig) -> dict:
     """Build kwargs dict for litellm.completion() from config."""
     prefix = get_litellm_prefix(config.provider)
-    model = prefix + config.model_name
+    if (
+        prefix
+        and config.provider != "LM Studio Server"
+        and config.model_name.startswith(prefix)
+    ):
+        model = config.model_name
+    else:
+        model = prefix + config.model_name
 
     provider_info = get_provider_by_key(config.provider)
     api_key = config.api_key or None
@@ -89,12 +97,13 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
         "api_key": api_key,
     }
 
-    # Custom endpoint for LM Studio
+    # Custom endpoint (normalize trailing slash and avoid doubling /v1 for LM Studio)
     if config.api_base:
+        base = config.api_base.rstrip("/")
         if config.provider == "LM Studio Server":
-            kwargs["api_base"] = f"{config.api_base}/v1"
+            kwargs["api_base"] = base if base.endswith("/v1") else f"{base}/v1"
         else:
-            kwargs["api_base"] = config.api_base
+            kwargs["api_base"] = base
 
     # JSON mode
     if isinstance(config.response_format, dict) and config.provider == "DeepSeek API":
@@ -122,25 +131,19 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
         # `thinking={"type": "enabled", ...}` shape here; litellm's Gemini
         # provider rejects it for newer models (e.g. gemini-3.1-flash-lite).
 
-    # --- Anthropic ---
+    # --- Timeout (honour caller override for all providers; Anthropic defaults to 300s) ---
+    if config.timeout:
+        kwargs["timeout"] = config.timeout
     elif config.provider == "Anthropic API":
-        kwargs["max_tokens"] = _default_output_tokens(config, 32768)
-        kwargs["timeout"] = config.timeout or 300
+        kwargs["timeout"] = 300
 
-    # GPT-5 series: max_completion_tokens instead of max_tokens
+    # --- Output token caps ---
+    if config.provider == "Anthropic API":
+        kwargs["max_tokens"] = _default_output_tokens(config, 32768)
     elif model_uses_completion_tokens(config.model_name):
         kwargs["max_completion_tokens"] = _default_output_tokens(config, 20000)
-
-    # LM Studio: conservative default
     elif config.provider == "LM Studio Server":
         kwargs["max_tokens"] = config.max_tokens or 8000
-
-    # Groq / Mistral: original code never set max_tokens — let the API decide
-    elif config.provider in ("Groq API", "Mistral API"):
-        if config.max_tokens:
-            kwargs["max_tokens"] = config.max_tokens
-
-    # Other providers: only set if explicitly provided
     elif config.max_tokens:
         kwargs["max_tokens"] = config.max_tokens
 
@@ -153,28 +156,47 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
 MAX_RETRIES = 3
 MAX_RETRY_DELAY = 60.0
 
+_TRANSIENT_EXCEPTIONS = (
+    litellm.APIConnectionError,
+    litellm.Timeout,
+    httpx.TransportError,
+    httpx.TimeoutException,
+    ConnectionError,
+    TimeoutError,
+)
+
 
 def _is_transient(exc: Exception) -> bool:
     """Whether a failed call is worth repeating. Auth and bad requests are not."""
     status = getattr(exc, "status_code", None)
-    return isinstance(status, int) and (status in (408, 429) or status >= 500)
+    if isinstance(status, int):
+        return status in (408, 429) or status >= 500
+    return isinstance(exc, _TRANSIENT_EXCEPTIONS)
 
 
 def _retry_delay(exc: Exception, attempt: int) -> float:
     """Seconds to wait before retry ``attempt`` (0-based).
 
     Honours the provider's Retry-After header when it gives one in seconds,
-    otherwise backs off exponentially: 2s, 4s, 8s.
+    otherwise backs off exponentially (2s, 4s, 8s) with bounded jitter.
     """
     response = getattr(exc, "response", None)
     headers = getattr(response, "headers", None) or {}
+    retry_after_raw = None
+    if hasattr(headers, "items"):
+        for key, value in headers.items():
+            if str(key).lower() == "retry-after":
+                retry_after_raw = value
+                break
     try:
-        retry_after = float(headers.get("retry-after", ""))
+        retry_after = float(retry_after_raw) if retry_after_raw is not None else None
     except (TypeError, ValueError):
         retry_after = None
     if retry_after is not None and retry_after >= 0:
         return min(retry_after, MAX_RETRY_DELAY)
-    return min(2.0 * 2.0**attempt, MAX_RETRY_DELAY)
+    base = min(2.0 * 2.0**attempt, MAX_RETRY_DELAY)
+    jitter = random.uniform(0.0, base * 0.25)  # nosec B311
+    return min(base + jitter, MAX_RETRY_DELAY)
 
 
 def _completion(**kwargs):
@@ -270,8 +292,8 @@ def _extract_thinking(config: LLMConfig, response) -> tuple[str | None, str | No
     thinking = None
     reasoning = None
 
-    if config.provider == "Google AI API" and model_supports_thinking(config.provider, config.model_name):
-        thinking = _extract_gemini_thinking(response)
+    if config.provider in ("Google AI API", "Anthropic API"):
+        thinking = _extract_thinking_blocks(response)
     elif config.provider == "Groq API":
         # Groq/DeepSeek reasoning is extracted from content, handled separately
         pass
@@ -279,24 +301,33 @@ def _extract_thinking(config: LLMConfig, response) -> tuple[str | None, str | No
     return thinking, reasoning
 
 
-def _extract_gemini_thinking(response) -> str | None:
-    """Extract thinking content from a Gemini response via LiteLLM."""
-    # LiteLLM exposes Gemini thinking as thought parts in the response
+def _extract_thinking_blocks(response) -> str | None:
+    """Extract thinking text from LiteLLM ``thinking_blocks`` (dict or object) or provider fields."""
     thinking_parts: list[str] = []
-    choices = getattr(response, "choices", [])
+    choices = getattr(response, "choices", None)
     if choices:
         message = choices[0].message
-        # LiteLLM may include thinking in provider_specific_fields or similar
         thinking_blocks = getattr(message, "thinking_blocks", None)
         if thinking_blocks:
-            thinking_parts.extend(
-                block.thinking for block in thinking_blocks if hasattr(block, "thinking")
-            )
-        # Also check for thought in provider-specific response data
+            for block in thinking_blocks:
+                if isinstance(block, dict):
+                    text = block.get("thinking")
+                else:
+                    text = getattr(block, "thinking", None)
+                if text:
+                    thinking_parts.append(str(text))
         provider_specific = getattr(message, "provider_specific_fields", None)
-        if provider_specific and "thinking" in provider_specific:
+        if isinstance(provider_specific, dict) and provider_specific.get("thinking"):
             thinking_parts.append(str(provider_specific["thinking"]))
     return "\n\n".join(thinking_parts) if thinking_parts else None
+
+
+def _first_choice_message(response, model_name: str):
+    """Return the first choice message or raise a clear ValueError when choices is empty."""
+    choices = getattr(response, "choices", None)
+    if not choices:
+        raise ValueError(f"LLM response for model '{model_name}' contained no choices")
+    return choices[0].message
 
 
 def _call_litellm(config: LLMConfig, messages: list[dict]) -> LLMResponse:
@@ -304,7 +335,7 @@ def _call_litellm(config: LLMConfig, messages: list[dict]) -> LLMResponse:
     kwargs = _build_litellm_kwargs(config)
     response = _completion(messages=messages, **kwargs)
 
-    message = response.choices[0].message
+    message = _first_choice_message(response, config.model_name)
     content = message.content or ""
 
     # Some reasoning models (e.g. qwen3 via LM Studio) emit the full structured
@@ -376,7 +407,7 @@ def _call_litellm_with_tools(
         kwargs["cache_control_injection_points"] = [dict(p) for p in ANTHROPIC_TOOL_LOOP_CACHE_POINTS]
     response = _completion(messages=messages, tools=tools, **kwargs)
 
-    message = response.choices[0].message
+    message = _first_choice_message(response, config.model_name)
     content = message.content or ""
 
     # Same fallback as _call_litellm, but only on a turn with no tool calls.
@@ -454,7 +485,7 @@ def _call_litellm_with_image(
         messages.insert(0, {"role": "system", "content": system_prompt})
 
     response = _completion(messages=messages, **kwargs)
-    content = response.choices[0].message.content or ""
+    content = _first_choice_message(response, config.model_name).content or ""
     thinking, _ = _extract_thinking(config, response)
     usage = _extract_usage(response)
     return LLMResponse(

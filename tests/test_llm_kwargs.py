@@ -44,6 +44,28 @@ class TestGeminiKwargs:
             "json_schema": {"name": "response", "schema": schema},
         }
 
+    def test_max_tokens_and_timeout_forwarded(self):
+        cfg = LLMConfig(
+            provider="Google AI API",
+            model_name="gemini-3.8-flash",
+            api_key="fake",
+            max_tokens=4096,
+            timeout=90,
+        )
+        kwargs = _build_litellm_kwargs(cfg)
+        assert kwargs["max_tokens"] == 4096
+        assert kwargs["timeout"] == 90
+        assert "safety_settings" in kwargs
+
+    def test_prefixed_model_name_not_double_prefixed(self):
+        cfg = LLMConfig(
+            provider="Google AI API",
+            model_name="gemini/gemini-3.8-flash",
+            api_key="fake",
+        )
+        kwargs = _build_litellm_kwargs(cfg)
+        assert kwargs["model"] == "gemini/gemini-3.8-flash"
+
 
 class TestAnthropicKwargs:
     def test_thinking_kwarg_never_sent(self):
@@ -55,6 +77,18 @@ class TestAnthropicKwargs:
         )
         kwargs = _build_litellm_kwargs(cfg)
         assert "thinking" not in kwargs
+        assert kwargs["timeout"] == 300
+
+    def test_prefixed_model_name_not_double_prefixed(self):
+        cfg = LLMConfig(
+            provider="Anthropic API",
+            model_name="anthropic/claude-sonnet-5-5",
+            api_key="fake",
+            timeout=45,
+        )
+        kwargs = _build_litellm_kwargs(cfg)
+        assert kwargs["model"] == "anthropic/claude-sonnet-5-5"
+        assert kwargs["timeout"] == 45
 
 
 class TestDeepSeekKwargs:
@@ -126,6 +160,36 @@ class TestLMStudioKwargs:
         """The placeholder is scoped to non-authenticating providers — a cloud
         provider with no key must not be handed a bogus one, which would turn a
         clear auth error into a confusing 401 from the provider."""
-        cfg = LLMConfig(provider="OpenAI API", model_name="gpt-5.5", api_key="")
+        cfg = LLMConfig(provider="OpenAI API", model_name="gpt-6-astra", api_key="")
         kwargs = _build_litellm_kwargs(cfg)
         assert kwargs["api_key"] is None
+
+    def test_api_base_normalizes_trailing_slash_and_avoids_double_v1(self):
+        for raw in (
+            "http://localhost:1234",
+            "http://localhost:1234/",
+            "http://localhost:1234/v1",
+            "http://localhost:1234/v1/",
+        ):
+            cfg = LLMConfig(
+                provider="LM Studio Server",
+                model_name="local-model",
+                api_key="",
+                api_base=raw,
+                timeout=60,
+            )
+            kwargs = _build_litellm_kwargs(cfg)
+            assert kwargs["api_base"] == "http://localhost:1234/v1"
+            assert kwargs["timeout"] == 60
+
+    def test_lm_studio_keeps_openai_routing_prefix_for_openai_named_models(self):
+        """LM Studio routes via LiteLLM's `openai/` protocol prefix, so a local
+        model literally named `openai/gpt-oss-20b` needs `openai/openai/...`."""
+        cfg = LLMConfig(
+            provider="LM Studio Server",
+            model_name="openai/gpt-oss-20b",
+            api_key="",
+            api_base="http://localhost:1234",
+        )
+        kwargs = _build_litellm_kwargs(cfg)
+        assert kwargs["model"] == "openai/openai/gpt-oss-20b"
