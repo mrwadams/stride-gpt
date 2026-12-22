@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from enum import Enum
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import litellm
@@ -11,6 +12,9 @@ import litellm
 from stride_gpt.core.llm import call_llm
 from stride_gpt.core.schemas import LLMConfig, TokenUsage
 from stride_gpt.models import get_model
+
+if TYPE_CHECKING:
+    from litellm.types.llms.openai import ChatCompletionToolParam
 
 # Default context limits per model family (input tokens).
 # Conservative — leaves room for output.
@@ -84,7 +88,11 @@ class ContextManager:
         """Count tokens in a message list (plus optional tool schemas) via LiteLLM."""
         try:
             if tools:
-                return litellm.token_counter(model=self.model, messages=messages, tools=tools)
+                return litellm.token_counter(
+                    model=self.model,
+                    messages=messages,
+                    tools=cast("list[ChatCompletionToolParam]", tools),
+                )
             return litellm.token_counter(model=self.model, messages=messages)
         except Exception:
             # Rough fallback: ~4 chars per token, including tool_calls and tool schemas.
