@@ -245,11 +245,10 @@ def _redact_text(text: str) -> str:
     for anchor, prefix in _anchor_forms():
         if not anchor:
             continue
-        text = re.sub(
-            re.escape(anchor) + r"(/|(?![\w.-]))",
-            lambda m, prefix=prefix: prefix if m.group(1) else prefix[:-1],
-            text,
-        )
+        def _replace(m: re.Match[str], prefix: str = prefix) -> str:
+            return prefix if m.group(1) else prefix[:-1]
+
+        text = re.sub(re.escape(anchor) + r"(/|(?![\w.-]))", _replace, text)
     return text
 
 

@@ -413,9 +413,9 @@ def _find(
         # A fragment quoted out of a longer line, e.g. `eval(user_input)`
         # lifted from `    result = eval(user_input)  # TODO`. It must start where a
         # token starts, as a multi-line quote's first line must.
-        partial = [n for text, n, _ in haystack if _contains_at_token_start(text, target)]
-        if partial:
-            return partial[0], partial[0], len(partial)
+        fragments = [n for text, n, _ in haystack if _contains_at_token_start(text, target)]
+        if fragments:
+            return fragments[0], fragments[0], len(fragments)
         return None
 
     # Multi-line quotes may start/end mid-line, but must describe one passage:

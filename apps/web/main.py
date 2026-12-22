@@ -473,18 +473,20 @@ def analyze_github_repo(repo_url):
     status_text = st.empty()
     status_text.text("Analyzing repository structure...")
 
+    # get_contents() returns a list only for a directory. Every call below
+    # passes a file path, hence the union-attr ignores.
     # First, get the README to prioritize it
     readme_content = ""
     readme_tokens = 0
     try:
         readme_file = repo.get_contents("README.md", ref=default_branch)
-        readme_content = base64.b64decode(readme_file.content).decode()
+        readme_content = base64.b64decode(readme_file.content).decode()  # type: ignore[union-attr]
         readme_tokens = estimate_tokens(readme_content, token_estimation_model)
     except GithubException:
         try:
             # Try lowercase readme.md as fallback
             readme_file = repo.get_contents("readme.md", ref=default_branch)
-            readme_content = base64.b64decode(readme_file.content).decode()
+            readme_content = base64.b64decode(readme_file.content).decode()  # type: ignore[union-attr]
             readme_tokens = estimate_tokens(readme_content, token_estimation_model)
         except GithubException:
             st.warning("No README.md found in the repository.")
@@ -554,7 +556,7 @@ def analyze_github_repo(repo_url):
 
         try:
             content = repo.get_contents(file.path, ref=default_branch)
-            decoded_content = base64.b64decode(content.content).decode()
+            decoded_content = base64.b64decode(content.content).decode()  # type: ignore[union-attr]
 
             # Summarize the file content
             summary = summarize_file(file.path, decoded_content)

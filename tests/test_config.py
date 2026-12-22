@@ -239,6 +239,13 @@ class TestLoadConfig:
         monkeypatch.setattr("stride_gpt.config.CONFIG_FILE", cfg_dir / "config.json")
         assert load_config() is None
 
+    @pytest.mark.parametrize("content", ["[]", '"worker_model"', "null"])
+    def test_returns_none_when_not_a_json_object(self, tmp_path, monkeypatch, content):
+        cfg_path = tmp_path / "config.json"
+        cfg_path.write_text(content)
+        monkeypatch.setattr("stride_gpt.config.CONFIG_FILE", cfg_path)
+        assert load_config() is None
+
     def test_round_trips_two_tier(self, tmp_path, monkeypatch, tiered_config):
         cfg_dir = tmp_path / ".stride-gpt"
         cfg_dir.mkdir()

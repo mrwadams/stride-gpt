@@ -112,7 +112,8 @@ def _get_system_prompt(config: LLMConfig) -> str:
 def _parse_dread_response(content: str) -> dict:
     cleaned = _clean_json_content(content)
     try:
-        return json.loads(cleaned)
+        data: dict = json.loads(cleaned)
+        return data
     except json.JSONDecodeError:
         return {
             "Risk Assessment": [

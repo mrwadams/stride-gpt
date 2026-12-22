@@ -11,6 +11,7 @@ from stride_gpt.agent.context import (
     DEFAULT_LIMITS,
     SUMMARY_HEADER,
     ContextManager,
+    _query_lm_studio_context,
 )
 from stride_gpt.core.schemas import LLMConfig, LLMResponse
 
@@ -264,3 +265,19 @@ class TestCompress:
         result = ctx_small.compress(llm_config, msgs)
         assert result[0]["role"] == "system"
         assert result[0]["content"] == "important system prompt"
+
+
+class TestQueryLMStudioContext:
+    @pytest.mark.parametrize(
+        ("context_length", "expected"),
+        [(8192, 8192), (0, None), (8192.0, None), ("8192", None), (None, None)],
+    )
+    def test_returns_only_a_positive_int(self, context_length, expected):
+        payload = {
+            "models": [
+                {"key": "qwen3", "loaded_instances": [{"config": {"context_length": context_length}}]}
+            ]
+        }
+        with patch("stride_gpt.agent.context.httpx.get") as get:
+            get.return_value.json.return_value = payload
+            assert _query_lm_studio_context("http://localhost:1234/v1", "qwen3") == expected

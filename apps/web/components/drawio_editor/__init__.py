@@ -42,6 +42,7 @@ def drawio_editor_component(xml: str = "", key: str | None = None) -> dict | Non
         {"action": "save", "xml": "<mxGraphModel...>"}  on save.
         {"action": "close", "xml": "<last known xml>"}  on cancel.
     """
-    return _component_func(
+    result: dict | None = _component_func(
         xml=xml, drawio_url=_resolve_drawio_url(), key=key, default=None
     )
+    return result
