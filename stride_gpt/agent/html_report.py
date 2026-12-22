@@ -1,14 +1,17 @@
-"""HTML report renderer — single-file, Tailwind-styled view of a STRIDE report.
+"""HTML report renderer — self-contained, inline-CSS view of a STRIDE report.
 
-Output is a self-contained HTML document. The only external dependency is
-the Tailwind CDN; there is no JavaScript and no app code. Designed as a
-human-readable companion to the JSON report — STRIDE category is the primary
-visual signal, every threat gets a card, and optional OWASP / Insider lenses
-surface as outline pills when present.
+Output is a single self-contained HTML document with static inline CSS and a
+strict Content-Security-Policy header. Reports without a Data Flow Diagram ship
+zero JavaScript and make zero external requests (fully air-gap ready). When a
+DFD is present, the exact version-pinned Mermaid runtime (with SRI) is loaded
+on demand with ``securityLevel: 'strict'``; offline viewers still see the
+escaped Mermaid source inside the diagram block.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,7 +58,127 @@ _MITRE_PILL_BASE = (
 )
 # Small uppercase captions inside cards — Scenario, Potential impact, etc.
 # Mono ties them to the CLI aesthetic without leaning hard on a "terminal" theme.
-_CAPTION = "text-[11px] font-mono uppercase tracking-wider text-slate-500"
+_CAPTION = "caption-label font-mono uppercase tracking-wider text-slate-500"
+
+# Exact pinned Mermaid UMD bundle + verified SRI hash (loaded ONLY when a DFD
+# is present in the report).
+_MERMAID_CDN_URL = "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js"
+_MERMAID_CDN_SRI = (
+    "sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO"
+)
+_MERMAID_INIT_JS = (
+    "if (window.mermaid) { "
+    "window.mermaid.initialize({ startOnLoad: true, securityLevel: 'strict' }); "
+    "}"
+)
+_MERMAID_INIT_SHA256 = base64.b64encode(
+    hashlib.sha256(_MERMAID_INIT_JS.encode("utf-8")).digest()
+).decode("ascii")
+
+_INLINE_CSS = """
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background-color: #f8fafc; color: #0f172a; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, dl, dd, dt, ul, pre { margin: 0; }
+a { color: inherit; text-decoration: none; }
+pre, code, .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+.font-sans { font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.max-w-5xl { max-width: 64rem; }
+.mx-auto { margin-left: auto; margin-right: auto; }
+.px-6 { padding-left: 1.5rem; padding-right: 1.5rem; }
+.py-12 { padding-top: 3rem; padding-bottom: 3rem; }
+.p-5 { padding: 1.25rem; }
+.p-4 { padding: 1rem; }
+.p-2 { padding: 0.5rem; }
+.px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+.py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.px-2\\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
+.py-0\\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+.pb-8 { padding-bottom: 2rem; }
+.pt-6 { padding-top: 1.5rem; }
+.pt-2 { padding-top: 0.5rem; }
+.pl-5 { padding-left: 1.25rem; }
+.mb-2 { margin-bottom: 0.5rem; }
+.mb-3 { margin-bottom: 0.75rem; }
+.mt-1 { margin-top: 0.25rem; }
+.space-y-12 > * + * { margin-top: 3rem; }
+.space-y-5 > * + * { margin-top: 1.25rem; }
+.space-y-4 > * + * { margin-top: 1rem; }
+.space-y-3 > * + * { margin-top: 0.75rem; }
+.space-y-2 > * + * { margin-top: 0.5rem; }
+.space-y-1 > * + * { margin-top: 0.25rem; }
+.flex { display: flex; }
+.inline-flex { display: inline-flex; }
+.flex-wrap { flex-wrap: wrap; }
+.items-center { align-items: center; }
+.gap-2 { gap: 0.5rem; }
+.gap-1 { gap: 0.25rem; }
+.overflow-auto { overflow: auto; }
+.overflow-x-auto { overflow-x: auto; }
+.list-disc { list-style-type: disc; }
+ul:not(.list-disc) { list-style: none; padding-left: 0; }
+.text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
+.text-xl { font-size: 1.25rem; line-height: 1.75rem; }
+.text-base { font-size: 1rem; line-height: 1.5rem; }
+.text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+.text-xs { font-size: 0.75rem; line-height: 1rem; }
+.caption-label { font-size: 11px; line-height: 1rem; }
+.font-semibold { font-weight: 600; }
+.font-medium { font-weight: 500; }
+.italic { font-style: italic; }
+.uppercase { text-transform: uppercase; }
+.tracking-tight { letter-spacing: -0.025em; }
+.tracking-wider { letter-spacing: 0.05em; }
+.leading-relaxed { line-height: 1.625; }
+.rounded-full { border-radius: 9999px; }
+.rounded-lg { border-radius: 0.5rem; }
+.rounded-r { border-top-right-radius: 0.25rem; border-bottom-right-radius: 0.25rem; }
+.rounded { border-radius: 0.25rem; }
+.border { border: 1px solid #e2e8f0; }
+.border-b { border-bottom: 1px solid #e2e8f0; }
+.border-t { border-top: 1px solid #e2e8f0; }
+.border-l-4 { border-left: 4px solid #fbbf24; }
+.border-dashed { border-style: dashed; }
+.border-slate-200 { border-color: #e2e8f0; }
+.border-slate-300 { border-color: #cbd5e1; }
+.border-amber-400 { border-color: #fbbf24; }
+.ring-1 { box-shadow: inset 0 0 0 1px var(--ring-color, #e2e8f0); }
+.ring-inset { box-shadow: inset 0 0 0 1px var(--ring-color, #e2e8f0); }
+.ring-slate-200 { --ring-color: #e2e8f0; }
+.ring-slate-300 { --ring-color: #cbd5e1; }
+.ring-indigo-200 { --ring-color: #c7d2fe; }
+.ring-amber-200 { --ring-color: #fde68a; }
+.ring-rose-200 { --ring-color: #fecdd3; }
+.ring-orange-200 { --ring-color: #fed7aa; }
+.ring-red-200 { --ring-color: #fecaca; }
+.ring-sky-300 { --ring-color: #7dd3fc; }
+.bg-white { background-color: #ffffff; }
+.bg-slate-50 { background-color: #f8fafc; }
+.bg-slate-100 { background-color: #f1f5f9; }
+.bg-indigo-50 { background-color: #eef2ff; }
+.bg-amber-50 { background-color: #fffbeb; }
+.bg-amber-callout { background-color: rgba(255, 251, 235, 0.6); }
+.bg-rose-50 { background-color: #fff1f2; }
+.bg-orange-50 { background-color: #fff7ed; }
+.bg-red-50 { background-color: #fef2f2; }
+.bg-sky-50 { background-color: #f0f9ff; }
+a.bg-sky-50:hover { background-color: #e0f2fe; }
+.text-slate-900 { color: #0f172a; }
+.text-slate-800 { color: #1e293b; }
+.text-slate-700 { color: #334155; }
+.text-slate-600 { color: #475569; }
+.text-slate-500 { color: #64748b; }
+.text-slate-400 { color: #94a3b8; }
+.text-indigo-800 { color: #3730a3; }
+.text-amber-800 { color: #92400e; }
+.text-amber-900 { color: #78350f; }
+.text-rose-800 { color: #9f1239; }
+.text-orange-800 { color: #9a3412; }
+.text-red-800 { color: #991b1b; }
+.text-sky-800 { color: #075985; }
+pre.mermaid { white-space: pre; font-size: 0.8125rem; color: #334155; }
+@media print { body { background: #ffffff; } .max-w-5xl { max-width: none; } }
+""".strip()
 
 
 def render_html(report: AnalysisReport) -> str:
@@ -137,7 +260,7 @@ def render_html_from_json(data: dict[str, Any]) -> str:
     parts.append(_render_footer(metadata))
 
     body = "\n".join(parts)
-    return _scaffold(target_name=target_name, body=body)
+    return _scaffold(target_name=target_name, body=body, has_dfd=bool(dfd_mermaid))
 
 
 # ---------------------------------------------------------------------------
@@ -145,24 +268,48 @@ def render_html_from_json(data: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _scaffold(*, target_name: str, body: str) -> str:
+def _scaffold(*, target_name: str, body: str, has_dfd: bool = False) -> str:
     title = html.escape(f"STRIDE Threat Model — {target_name}")
+    if has_dfd:
+        csp = (
+            "default-src 'none'; "
+            "style-src 'unsafe-inline'; "
+            f"script-src {_MERMAID_CDN_URL} 'sha256-{_MERMAID_INIT_SHA256}'; "
+            "img-src data:; "
+            "base-uri 'none'; "
+            "form-action 'none';"
+        )
+        mermaid_scripts = (
+            f'\n    <script src="{_MERMAID_CDN_URL}" '
+            f'integrity="{_MERMAID_CDN_SRI}" '
+            f'crossorigin="anonymous"></script>\n'
+            f"    <script>{_MERMAID_INIT_JS}</script>"
+        )
+    else:
+        csp = (
+            "default-src 'none'; "
+            "style-src 'unsafe-inline'; "
+            "img-src data:; "
+            "base-uri 'none'; "
+            "form-action 'none';"
+        )
+        mermaid_scripts = ""
+
     return f"""<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="{csp}" />
     <title>{title}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+{_INLINE_CSS}
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-900 font-sans">
     <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
 {body}
-    </main>
-    <script type="module">
-      import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
-      mermaid.initialize({{ startOnLoad: true, securityLevel: 'strict' }});
-    </script>
+    </main>{mermaid_scripts}
   </body>
 </html>
 """
@@ -280,7 +427,7 @@ def _render_footer(metadata: dict[str, Any]) -> str:
 # Every Tailwind hue is already spoken for by the six STRIDE badges, and a
 # seventh pill would compete with the one signal the page is built around.
 _OUTCOME_CALLOUT = (
-    "rounded-r border-l-4 border-amber-400 bg-amber-50/60 px-3 py-2 text-sm "
+    "rounded-r border-l-4 border-amber-400 bg-amber-callout px-3 py-2 text-sm "
     "text-amber-900"
 )
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from stride_gpt.core.prompt_safety import fence_markdown_block
+
 
 def create_reasoning_system_prompt(task_description: str, approach_description: str) -> str:
     """Creates a system prompt formatted for OpenAI's GPT-5 series models.
@@ -128,6 +130,7 @@ def dfd_to_prompt_section(dfd_mermaid: str) -> str:
     statement of the system under analysis, so we surface it explicitly
     rather than just appending to the free-form description.
     """
+    fenced = fence_markdown_block(dfd_mermaid.strip(), "mermaid")
     return f"""
 CONFIRMED DATA FLOW DIAGRAM (Mermaid):
 The user has reviewed the following Data Flow Diagram and confirmed it as
@@ -136,9 +139,7 @@ authoritative model of components, data flows, and trust boundaries when
 identifying threats — pay particular attention to flows that cross trust
 boundaries.
 
-```mermaid
-{dfd_mermaid.strip()}
-```
+{fenced}
 """
 
 
