@@ -49,7 +49,7 @@ def resolve_provider_api_key(provider: str) -> str:
     """Return the active API key for ``provider``: user override first, then server env var."""
     state_key = PROVIDER_API_KEY_STATE.get(provider)
     if state_key:
-        user_key = st.session_state.get(state_key, "")
+        user_key: str = st.session_state.get(state_key, "")
         if user_key:
             return user_key
     env_var = PROVIDER_API_KEY_ENV.get(provider)

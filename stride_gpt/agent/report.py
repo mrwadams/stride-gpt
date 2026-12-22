@@ -477,12 +477,9 @@ def save_quick_report(
     if models is not None:
         metadata["worker_model"] = models.worker.model_name
         metadata["worker_provider"] = models.worker.provider
-        metadata["architect_model"] = (
-            models.architect.model_name if models.tiered else None
-        )
-        metadata["architect_provider"] = (
-            models.architect.provider if models.tiered else None
-        )
+        architect = models.architect
+        metadata["architect_model"] = architect.model_name if architect is not None else None
+        metadata["architect_provider"] = architect.provider if architect is not None else None
     if app_type_hint:
         metadata["app_type_hint"] = app_type_hint
     metadata["llm_calls"] = output.llm_calls
@@ -538,7 +535,8 @@ def _write_html_companion(json_path: Path, data: dict[str, Any]) -> None:
 
 def load_report(path: Path) -> dict[str, Any]:
     """Load a saved report JSON file. Returns the parsed dict."""
-    return json.loads(path.read_text())
+    report: dict[str, Any] = json.loads(path.read_text())
+    return report
 
 
 def list_reports(

@@ -197,10 +197,10 @@ def run_analysis(
     # kicks in. It is not a run-level spending cap; only the per-subsystem
     # max_llm_calls / max_tool_calls bound the work.
     progress.context_window(models.worker.model_name, ctx.context_window, source=ctx.budget_source.value)
-    if models.tiered:
+    architect = models.architect
+    if architect is not None:
         from stride_gpt.config import friendly_provider
 
-        architect = models.architect
         progress.status(
             f"Architect: {friendly_provider(architect.provider)}/{architect.model_name} "
             f"(planning, synthesis, summarization)"
@@ -531,11 +531,12 @@ def _build_metadata(
     not the findings recorded: a crashed subsystem has a finding too.
     """
     counts = count_outcomes(findings)
+    architect = models.architect
     meta: dict[str, Any] = {
         "worker_model": models.worker.model_name,
         "worker_provider": models.worker.provider,
-        "architect_model": models.architect.model_name if models.tiered else None,
-        "architect_provider": models.architect.provider if models.tiered else None,
+        "architect_model": architect.model_name if architect is not None else None,
+        "architect_provider": architect.provider if architect is not None else None,
         "app_type": plan.detected_app_type,
         "llm_calls": llm_calls,
         "tool_calls": tool_calls,
@@ -1355,7 +1356,8 @@ def _synthesize(
         raise SynthesisParseError(
             "The architect's synthesis reply was not valid JSON, even after a retry."
         )
-    return data.get("cross_cutting_threats", [])
+    threats: list[dict[str, Any]] = data.get("cross_cutting_threats", [])
+    return threats
 
 
 def _generate_system_dfd(
