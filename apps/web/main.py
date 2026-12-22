@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 from dread import create_dread_assessment_prompt, dread_json_to_markdown
 from github import Github, GithubException
 from github_url import parse_github_repo_url
+from image_upload import encode_image_bytes, upload_fingerprint
 from lm_studio import fetch_lm_studio_models, validate_lm_studio_endpoint
 from mitigations import create_mitigations_prompt
 from provider_keys import (
@@ -762,7 +763,7 @@ load_env_variables()
 # ------------------ Model Registry ------------------ #
 
 from stride_gpt.models import PROVIDERS as _PROVIDERS
-from stride_gpt.models import get_model, get_models_for_provider
+from stride_gpt.models import get_model, get_models_for_provider, model_supports_vision
 
 st.set_page_config(
     page_title="STRIDE GPT",
@@ -1134,19 +1135,8 @@ understanding possible vulnerabilities and attack vectors. Use this tab to gener
 
     # Display image uploader for supported multimodal models
     with col1:
-        supports_image = False
-        # Get selected_model from session state
         selected_model = st.session_state.get("selected_model", "")
-
-        if (
-            (
-                model_provider == "OpenAI API"
-                and (selected_model.startswith("gpt-4") or selected_model.startswith("gpt-5"))
-            )
-            or model_provider == "Google AI API"
-            or (model_provider == "Anthropic API" and selected_model.startswith("claude-"))
-        ):
-            supports_image = True
+        supports_image = model_supports_vision(model_provider, selected_model)
 
         # The application description is the primary input. GitHub analysis,
         # image upload, and the draw.io editor are all *sources* that seed that
@@ -1170,50 +1160,49 @@ understanding possible vulnerabilities and attack vectors. Use this tab to gener
         with _img_tab:
             if not supports_image:
                 st.info(
-                    "Image upload needs a vision-capable model (OpenAI, Google AI, "
-                    "or an Anthropic Claude model). Switch model in the sidebar, or "
-                    "use the **Draw diagram** or **Guided** tab, which work with "
-                    "any model."
+                    "Image upload needs a vision-capable model. Switch model in "
+                    "the sidebar, or use the **Draw diagram** or **Guided** tab, "
+                    "which work with any model."
                 )
             else:
                 uploaded_file = st.file_uploader(
-                    "Upload architecture diagram", type=["jpg", "jpeg", "png"]
+                    "Upload architecture diagram",
+                    type=["jpg", "jpeg", "png"],
+                    key="arch_image_uploader",
                 )
 
                 if uploaded_file is not None:
-
-                    def encode_image(uploaded_file):
-                        return base64.b64encode(uploaded_file.read()).decode("utf-8")
-
-                    base64_image = encode_image(uploaded_file)
-
-                    # Determine media type from file extension
-                    file_type = uploaded_file.type
-                    if file_type == "image/png":
-                        media_type = "image/png"
-                    elif file_type in ["image/jpeg", "image/jpg"]:
-                        media_type = "image/jpeg"
-                    else:
-                        media_type = "image/jpeg"  # Default fallback
-
-                    config = resolve_active_llm_config()
-                    if config is None:
-                        st.error(f"Please enter your {model_provider} key to analyse the image.")
-                    else:
-                        try:
-                            image_analysis_content = analyze_image(
-                                config, base64_image, media_type=media_type
-                            ).content
-                            if image_analysis_content:
-                                st.session_state.image_analysis_content = image_analysis_content
-                                st.session_state["app_input"] = image_analysis_content
-                                st.session_state["_sync_app_desc"] = True
-                            else:
-                                st.error(
-                                    "Failed to analyze the image. Please check the API key and try again."
-                                )
-                        except Exception as e:
-                            st.error(f"An error occurred while analyzing the image: {e!s}")
+                    upload_key, image_bytes, media_type = upload_fingerprint(uploaded_file)
+                    if st.session_state.get("arch_last_upload_key") != upload_key:
+                        config = resolve_active_llm_config()
+                        if config is None:
+                            st.error(
+                                f"Please enter your {model_provider} key to analyse the image."
+                            )
+                        else:
+                            base64_image = encode_image_bytes(image_bytes)
+                            with st.spinner("Analysing architecture diagram..."):
+                                try:
+                                    image_analysis_content = analyze_image(
+                                        config, base64_image, media_type=media_type
+                                    ).content
+                                    if image_analysis_content:
+                                        st.session_state.image_analysis_content = (
+                                            image_analysis_content
+                                        )
+                                        st.session_state["app_input"] = image_analysis_content
+                                        st.session_state["_sync_app_desc"] = True
+                                        st.session_state["arch_last_upload_key"] = upload_key
+                                    else:
+                                        st.error(
+                                            "Failed to analyze the image. Please check the API key and try again."
+                                        )
+                                except Exception as e:
+                                    st.error(
+                                        f"An error occurred while analyzing the image: {e!s}"
+                                    )
+                else:
+                    st.session_state.pop("arch_last_upload_key", None)
 
         with _draw_tab:
             if st.button("Open Diagram Editor", key="toggle_drawio", use_container_width=True):
@@ -1531,13 +1520,7 @@ Three ways to use this tab:
     with dfd_input_col2:
         st.markdown("**Or parse an existing DFD image**")
         # Vision support set is the same as for architecture diagrams.
-        dfd_vision_supported = (
-            (model_provider == "OpenAI API" and (
-                selected_model.startswith("gpt-4") or selected_model.startswith("gpt-5")
-            ))
-            or model_provider == "Google AI API"
-            or (model_provider == "Anthropic API" and selected_model.startswith("claude"))
-        )
+        dfd_vision_supported = model_supports_vision(model_provider, selected_model)
         if dfd_vision_supported:
             uploaded_dfd_image = st.file_uploader(
                 "Upload DFD image",
@@ -1548,8 +1531,8 @@ Three ways to use this tab:
         else:
             uploaded_dfd_image = None
             st.caption(
-                "Image parsing requires a vision-capable model "
-                "(OpenAI GPT-4/5, Anthropic Claude, or Google Gemini)."
+                "Image parsing requires a vision-capable model. "
+                "Switch model in the sidebar to enable it."
             )
 
     # --- Section 2: Handle Generation --- #
@@ -1586,8 +1569,8 @@ Three ways to use this tab:
 
     if uploaded_dfd_image is not None:
         # Re-parse on every change of the upload — the file_uploader returns
-        # the same object across reruns, so we key on the file name + size.
-        upload_key = f"{uploaded_dfd_image.name}:{uploaded_dfd_image.size}"
+        # the same object across reruns, so we fingerprint name + size + content.
+        upload_key, image_bytes, media_type = upload_fingerprint(uploaded_dfd_image)
         if st.session_state.get("dfd_last_upload_key") != upload_key:
             if _dfd_config is None:
                 st.error(
@@ -1597,11 +1580,7 @@ Three ways to use this tab:
             else:
                 with st.spinner("Parsing DFD image..."):
                     try:
-                        image_bytes = uploaded_dfd_image.read()
-                        base64_image = base64.b64encode(image_bytes).decode("utf-8")
-                        media_type = (
-                            "image/png" if uploaded_dfd_image.type == "image/png" else "image/jpeg"
-                        )
+                        base64_image = encode_image_bytes(image_bytes)
                         dfd_mermaid, _response = parse_dfd_from_image(
                             _dfd_config, base64_image, media_type=media_type
                         )
@@ -1610,6 +1589,8 @@ Three ways to use this tab:
                         st.session_state.pop("confirmed_dfd", None)
                     except Exception as e:
                         st.error(f"Error parsing DFD image: {e}")
+    else:
+        st.session_state.pop("dfd_last_upload_key", None)
 
     # --- Section 4: Editor + Preview --- #
 

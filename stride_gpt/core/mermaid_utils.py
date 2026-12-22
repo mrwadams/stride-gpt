@@ -41,46 +41,44 @@ def extract_mermaid_code(text: str, start_keywords: tuple[str, ...] = ("graph", 
 
     code = match.group(1).strip() if match else text.strip()
 
-    starts_with_keyword = any(code.startswith(f"{k} ") for k in start_keywords)
-    if not starts_with_keyword:
-        for keyword in start_keywords:
-            marker = f"{keyword} "
-            if marker in code:
-                code = code[code.find(marker):]
-                starts_with_keyword = True
-                break
-        if not starts_with_keyword:
+    # Anchor fallback keyword detection to line starts so prose like
+    # "This graph shows..." does not get sliced in the middle of a sentence.
+    header_pattern = re.compile(
+        rf"^[ \t]*(?:{keyword_alternation})(?:[ \t]+\S|[ \t]*$)",
+        re.MULTILINE,
+    )
+    if not header_pattern.match(code):
+        header_match = header_pattern.search(code)
+        if not header_match:
             return text
+        code = code[header_match.start() :].lstrip()
 
     return clean_mermaid_syntax(code)
 
 
+def _quote_plain_bracket_label(match: re.Match[str]) -> str:
+    """Quote unquoted plain rectangle labels that contain spaces or parentheses.
+
+    Leaves already-quoted labels (`["..."]`), cylinders (`[("...")]` / `[(...)]`),
+    and parallelograms/trapezoids (`[/.../]`, `[\\...\\]`, etc.) untouched.
+    """
+    label = match.group(1)
+    if len(label) >= 2 and (
+        (label[0] == '"' and label[-1] == '"')
+        or (label[0] == "(" and label[-1] == ")")
+        or (label[0] in "/\\" and label[-1] in "/\\")
+    ):
+        return f"[{label}]"
+    if " " in label or "(" in label or ")" in label:
+        safe = label.replace('"', "'")
+        return f'["{safe}"]'
+    return f"[{label}]"
+
+
 def clean_mermaid_syntax(code: str) -> str:
-    """Best-effort cleanup of arrow spacing and bracketing in LLM-generated Mermaid."""
+    """Best-effort cleanup of arrow spacing and plain bracket labels in Mermaid."""
+    code = code.replace("\r\n", "\n").replace("\r", "\n")
     code = re.sub(r"(\w+|\]|\)|\})(-->|==>|-.->)(\w+|\[|\(|\{)", r"\1 \2 \3", code)
-
-    def fix_node_brackets(match: re.Match[str]) -> str:
-        node_id = match.group(1)
-        if not any(c in node_id for c in "[](){}"):
-            return f"{node_id}[{node_id}]"
-        return node_id
-
-    code = re.sub(r"(?:^|\s)(\w+)(?:\s|$)", fix_node_brackets, code)
-
-    def quote_node_labels(match: re.Match[str]) -> str:
-        label = match.group(1)
-        if " " in label and not label.startswith('"'):
-            return f'["{label}"]'
-        return f"[{label}]"
-
-    code = re.sub(r"\[(.*?)\]", quote_node_labels, code)
-
-    def fix_parentheses(match: re.Match[str]) -> str:
-        label = match.group(1)
-        if "(" in label or ")" in label:
-            return f'["{label}"]'
-        return f"[{label}]"
-
-    code = re.sub(r"\[(.*?)\]", fix_parentheses, code)
-
-    return code.replace("\r\n", "\n").strip()
+    # Only target single-bracket labels (`[...]`), skipping subroutine `[[...]]`.
+    code = re.sub(r"(?<!\[)\[([^\[\]\n]+?)\](?!\])", _quote_plain_bracket_label, code)
+    return code.strip()

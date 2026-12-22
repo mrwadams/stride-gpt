@@ -43,6 +43,7 @@ class ModelInfo:
     max_tokens: int = 128000
     uses_max_completion_tokens: bool = False  # OpenAI reasoning models
     supports_thinking: bool = False  # Gemini: response carries thinking blocks
+    supports_vision: bool = False  # Accepts image inputs (architecture/DFD uploads)
     supports_tools: bool = True
     help_text: str = ""
 
@@ -173,6 +174,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=128000,
         max_tokens=1050000,
         uses_max_completion_tokens=True,
+        supports_vision=True,
         help_text="GPT-6 Astra is OpenAI's most capable model, built for the hardest end-to-end work.",
     ),
     ModelInfo(
@@ -181,6 +183,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=128000,
         max_tokens=1050000,
         uses_max_completion_tokens=True,
+        supports_vision=True,
         help_text="GPT-6 Sol balances intelligence and cost for complex coding and agentic workflows.",
     ),
     ModelInfo(
@@ -189,6 +192,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=128000,
         max_tokens=1050000,
         uses_max_completion_tokens=True,
+        supports_vision=True,
         help_text="GPT-6 Luna is the most efficient option for focused, high-volume tasks.",
     ),
     # --- Anthropic ---
@@ -200,6 +204,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Anthropic API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Sonnet 5.5 offers the best balance of speed and intelligence.",
     ),
     ModelInfo(
@@ -207,6 +212,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Anthropic API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Opus 5.5 is the current Opus model, built for long-running agentic work.",
     ),
     ModelInfo(
@@ -214,6 +220,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Anthropic API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Fable 5.1 targets demanding reasoning and long-horizon agentic work.",
     ),
     ModelInfo(
@@ -221,6 +228,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Anthropic API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Opus 4.8 is the previous-generation Opus, still available for users mid-engagement.",
     ),
     ModelInfo(
@@ -228,6 +236,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Anthropic API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Haiku 5.5 is the fastest and most cost-effective Claude model.",
     ),
     # --- Google AI ---
@@ -237,6 +246,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=200000,
         max_tokens=1000000,
         supports_thinking=True,
+        supports_vision=True,
         help_text="Gemini 3.8 Flash is Google's latest model, tuned for long-horizon agentic work.",
     ),
     ModelInfo(
@@ -245,6 +255,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=200000,
         max_tokens=1000000,
         supports_thinking=True,
+        supports_vision=True,
         help_text="Gemini 3.1 Pro is Google's most capable model with 1M context.",
     ),
     ModelInfo(
@@ -253,6 +264,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=200000,
         max_tokens=1000000,
         supports_thinking=True,
+        supports_vision=True,
         help_text="Gemini 3.1 Flash Lite is the most cost-efficient option with 1M context.",
     ),
     ModelInfo(
@@ -261,6 +273,7 @@ MODELS: list[ModelInfo] = [
         default_tokens=200000,
         max_tokens=1000000,
         supports_thinking=True,
+        supports_vision=True,
         help_text="Gemini 3 Flash is optimized for speed with 1M context.",
     ),
     # --- Mistral ---
@@ -276,6 +289,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Mistral API",
         default_tokens=64000,
         max_tokens=256000,
+        supports_vision=True,
         help_text="Mistral Small 4 merges reasoning, vision, and coding in a 256k-context model.",
     ),
     ModelInfo(
@@ -283,6 +297,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Mistral API",
         default_tokens=64000,
         max_tokens=256000,
+        supports_vision=True,
         help_text="Mistral Medium 3.5 is a frontier-class multimodal model for agentic and coding work.",
     ),
     # --- Groq ---
@@ -312,6 +327,7 @@ MODELS: list[ModelInfo] = [
         provider_key="Groq API",
         default_tokens=64000,
         max_tokens=131072,
+        supports_vision=True,
         help_text="Qwen3.8 27B is a multimodal model on Groq's preview tier.",
     ),
     # --- DeepSeek ---
@@ -338,6 +354,7 @@ MODELS: list[ModelInfo] = [
         provider_key="OpenRouter API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Opus 5.5 routed via OpenRouter.",
     ),
     ModelInfo(
@@ -345,6 +362,7 @@ MODELS: list[ModelInfo] = [
         provider_key="OpenRouter API",
         default_tokens=64000,
         max_tokens=1000000,
+        supports_vision=True,
         help_text="Claude Sonnet 5 routed via OpenRouter.",
     ),
     ModelInfo(
@@ -352,6 +370,7 @@ MODELS: list[ModelInfo] = [
         provider_key="OpenRouter API",
         default_tokens=128000,
         max_tokens=1050000,
+        supports_vision=True,
         help_text="GPT-6 Astra routed via OpenRouter.",
     ),
     ModelInfo(
@@ -359,6 +378,7 @@ MODELS: list[ModelInfo] = [
         provider_key="OpenRouter API",
         default_tokens=64000,
         max_tokens=1048576,
+        supports_vision=True,
         help_text="Gemini 3.8 Flash routed via OpenRouter: fast and cheap.",
     ),
     ModelInfo(
@@ -390,6 +410,9 @@ _COMPLETION_TOKEN_IDS: set[str] = {
 }
 _THINKING_LOOKUP: set[tuple[str, str]] = {
     (m.provider_key, m.model_id) for m in MODELS if m.supports_thinking
+}
+_VISION_LOOKUP: set[tuple[str, str]] = {
+    (m.provider_key, m.model_id) for m in MODELS if m.supports_vision
 }
 
 
@@ -427,3 +450,8 @@ def model_uses_completion_tokens(model_id: str) -> bool:
 def model_supports_thinking(provider_key: str, model_id: str) -> bool:
     """True if this model supports extended thinking / reasoning mode."""
     return (provider_key, model_id) in _THINKING_LOOKUP
+
+
+def model_supports_vision(provider_key: str, model_id: str) -> bool:
+    """True if this model accepts image inputs (e.g. architecture/DFD uploads)."""
+    return (provider_key, model_id) in _VISION_LOOKUP
