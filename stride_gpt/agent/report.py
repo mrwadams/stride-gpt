@@ -485,6 +485,8 @@ def save_quick_report(
     metadata["llm_calls"] = output.llm_calls
     metadata["tool_calls"] = output.tool_calls
     metadata["tools_used"] = dict(output.tools_used)
+    if output.token_usage.available:
+        metadata["token_usage_total"] = output.token_usage.model_dump()
 
     data = {
         "version": "1.0",

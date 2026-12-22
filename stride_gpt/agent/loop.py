@@ -985,12 +985,17 @@ The files listed above belong to those subsystems. You can read them to understa
                     # Two text replies in a row: this one is the final answer.
                     run.take_text_fallback(response.content)
                     return run.finding()
+                if (response.content or "").strip():
+                    messages.append({"role": "assistant", "content": response.content})
+                # On the last allowed LLM round, don't append NUDGE_PROMPT
+                # ("continue with the tools") right before _grace_round appends
+                # GRACE_ROUND_PROMPT ("no more exploration").
+                if max_llm_calls and run.llm_calls >= max_llm_calls:
+                    break
                 # One nudge per tool round, on the real conversation and with
                 # the model's own reply in it, so a model that narrates between
                 # tool calls isn't cut off and can see what it was told about.
                 nudged = True
-                if (response.content or "").strip():
-                    messages.append({"role": "assistant", "content": response.content})
                 messages = _append_user(messages, NUDGE_PROMPT)
                 continue
             nudged = False
@@ -1025,26 +1030,24 @@ The files listed above belong to those subsystems. You can read them to understa
             # Compression counts against the cap, and only pays off if
             # another exploration round follows; skipping it once the cap is
             # reached keeps a subsystem within cap + 1 (the grace round).
-            if (not max_llm_calls or run.llm_calls < max_llm_calls) and ctx.needs_compression(messages):
-                compress_usage = TokenUsage()
-                compress_counts = {"llm": 0}
-                compressed = ctx.compress(
-                    models.for_architect(), messages,
-                    usage=compress_usage, call_counts=compress_counts,
+            if (not max_llm_calls or run.llm_calls < max_llm_calls) and ctx.needs_compression(
+                messages, tools=SUBSYSTEM_TOOLS
+            ):
+                messages = _compress_messages(
+                    models, ctx, messages, run, phase_usage=phase_usage
                 )
-                if compressed is not messages:
-                    # The cache points the model at earlier tool responses,
-                    # which the summary has just replaced.
-                    run.clear_tool_cache()
-                    messages = compressed
-                # Only a summary that was asked for costs a call; nothing
-                # old enough to compress costs none.
-                run.llm_calls += compress_counts["llm"]
-                run.token_usage.merge(compress_usage)
-                if phase_usage is not None:
-                    phase_usage["compression"].merge(compress_usage)
 
         if not run.finished and run.llm_calls:
+            # Ensure an oversized history (e.g. after breaking on max_tool_calls)
+            # is compressed before sending it into the grace round.
+            if ctx.needs_compression(messages, tools=REPORTING_TOOLS):
+                if max_llm_calls and run.llm_calls >= max_llm_calls:
+                    # Only the reporting call can go beyond the approved cap.
+                    messages = ctx.shorten_tool_results(messages)
+                else:
+                    messages = _compress_messages(
+                        models, ctx, messages, run, phase_usage=phase_usage
+                    )
             _grace_round(models, messages, run, progress, phase_usage=phase_usage)
         return run.finding()
     except Exception as e:
@@ -1055,6 +1058,37 @@ The files listed above belong to those subsystems. You can read them to understa
         call_counts["llm"] = run.llm_calls
         call_counts["tool"] = run.tool_calls
         call_counts["explore"] = run.explore_calls
+
+
+def _compress_messages(
+    models: ModelPair,
+    ctx: ContextManager,
+    messages: list[dict],
+    run: _SubsystemRun,
+    *,
+    phase_usage: dict[str, TokenUsage] | None = None,
+) -> list[dict]:
+    """Run context compression, accounting for its call count and token usage."""
+    compress_usage = TokenUsage()
+    compress_counts = {"llm": 0}
+    compressed = ctx.compress(
+        models.for_architect(),
+        messages,
+        usage=compress_usage,
+        call_counts=compress_counts,
+    )
+    if compressed is not messages:
+        # The cache points the model at earlier tool responses,
+        # which the summary has just replaced.
+        run.clear_tool_cache()
+        messages = compressed
+    # Only a summary that was asked for costs a call; nothing
+    # old enough to compress costs none.
+    run.llm_calls += compress_counts["llm"]
+    run.token_usage.merge(compress_usage)
+    if phase_usage is not None:
+        phase_usage["compression"].merge(compress_usage)
+    return messages
 
 
 def _explore_budget_spent(run: _SubsystemRun, max_tool_calls: int) -> bool:

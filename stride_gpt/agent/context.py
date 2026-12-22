@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from enum import Enum
+from typing import cast
 
 import httpx
 import litellm
+from litellm.types.llms.openai import ChatCompletionToolParam
 
 from stride_gpt.core.llm import call_llm
 from stride_gpt.core.schemas import LLMConfig, TokenUsage
@@ -33,6 +36,7 @@ COMPRESSION_THRESHOLD = 0.80
 # is always kept, even if it alone is over budget.
 KEEP_RECENT_FRACTION = 0.25
 SUMMARY_HEADER = "[Previous exploration summary]"
+PINNED_REFS_HEADER = "[Loaded reference cards]"
 
 SUMMARY_PROMPT = f"""You are compressing the history of a security-focused codebase exploration. The agent will continue from your summary alone, so it must record what has been concluded and what is left to do.
 
@@ -68,25 +72,69 @@ class ContextManager:
 
     def __init__(self, config: LLMConfig, context_window: int | None = None):
         self.model = config.model_name
+        self._compress_failures = 0
+        self._compress_cooldown = 0
         if context_window:
             self.context_window = context_window
             self.budget_source = TokenBudgetSource.EXPLICIT
         else:
             self.context_window, self.budget_source = self._resolve_limit(config)
 
-    def count_tokens(self, messages: list[dict]) -> int:
-        """Count tokens in a message list using LiteLLM's counter."""
+    def count_tokens(
+        self, messages: list[dict], *, tools: list[dict] | None = None
+    ) -> int:
+        """Count tokens in a message list (plus optional tool schemas) via LiteLLM."""
         try:
+            if tools:
+                return litellm.token_counter(
+                    model=self.model,
+                    messages=messages,
+                    tools=cast(list[ChatCompletionToolParam], tools),
+                )
             return litellm.token_counter(model=self.model, messages=messages)
         except Exception:
-            # Rough fallback: ~4 chars per token
-            total_chars = sum(len(str(m.get("content", ""))) for m in messages)
+            # Rough fallback: ~4 chars per token, including tool_calls and tool schemas.
+            total_chars = sum(
+                len(str(m.get("content") or ""))
+                + (len(json.dumps(m["tool_calls"])) if m.get("tool_calls") else 0)
+                for m in messages
+            )
+            if tools:
+                total_chars += len(json.dumps(tools))
             return total_chars // 4
 
-    def needs_compression(self, messages: list[dict]) -> bool:
-        """Check if messages are approaching the context limit."""
-        tokens = self.count_tokens(messages)
+    def needs_compression(
+        self, messages: list[dict], *, tools: list[dict] | None = None
+    ) -> bool:
+        """Check if messages (plus optional tool schemas) are approaching the context limit."""
+        if self._compress_cooldown > 0:
+            self._compress_cooldown -= 1
+            return False
+        tokens = self.count_tokens(messages, tools=tools)
         return tokens > int(self.context_window * COMPRESSION_THRESHOLD)
+
+    def shorten_tool_results(self, messages: list[dict]) -> list[dict]:
+        """Keep tool pairs and reference cards intact when no summary call remains."""
+        results = [
+            i for i, msg in enumerate(messages)
+            if msg["role"] == "tool" and not _is_loaded_reference_message(msg)
+        ]
+        if not results:
+            return messages
+        # Share a quarter of the window using the fallback estimate of four
+        # characters per token. Leave room for the task, cards and reporting.
+        limit = max(1, int(self.context_window * KEEP_RECENT_FRACTION * 4) // len(results))
+        shortened = messages.copy()
+        for i in results:
+            content = messages[i]["content"]
+            if len(content) <= limit:
+                continue
+            excerpt = json.dumps(
+                {"truncated": True, "excerpt": content[:limit]}, ensure_ascii=False
+            )
+            if len(excerpt) < len(content):
+                shortened[i] = {**messages[i], "content": excerpt}
+        return shortened
 
     def compress(
         self,
@@ -110,9 +158,8 @@ class ContextManager:
 
         Returns ``messages`` itself (the same object) when there is nothing
         to compress or the summary couldn't be produced.
-        ``call_counts["llm"]`` is set to the calls made: one when a summary was
-        requested, even if it failed, and none when there was nothing to
-        compress.
+        A returned response counts as one LLM call, even if empty.
+        Exceptions and skipped summaries leave the counter unchanged.
 
         `config` is the LLM used to *perform* the summarization (an architect-
         tier reasoning task). The context window the ContextManager tracks is
@@ -125,12 +172,12 @@ class ContextManager:
         rest = messages[head_len:]
 
         task: dict | None = None
-        previous_summary = None
+        task_text = ""
+        previous_summary: str | None = None
+        pinned_refs: list[str] = []
         if rest and rest[0]["role"] == "user" and isinstance(rest[0].get("content"), str):
             task, rest = rest[0], rest[1:]
-            task_text, _, previous_summary = task["content"].partition(
-                f"\n\n{SUMMARY_HEADER}\n"
-            )
+            task_text, previous_summary, pinned_refs = _split_task_sections(task["content"])
 
         turns = _group_turns(rest)
         budget = int(self.context_window * KEEP_RECENT_FRACTION)
@@ -149,21 +196,52 @@ class ContextManager:
         to_compress = [msg for turn in turns[:keep_from] for msg in turn]
         to_keep = [msg for turn in turns[keep_from:] for msg in turn]
 
-        if call_counts is not None:
-            call_counts["llm"] = 1
+        for msg in to_compress:
+            if _is_loaded_reference_message(msg):
+                card_body = str(msg.get("content") or "").strip()
+                if card_body and card_body not in pinned_refs:
+                    pinned_refs.append(card_body)
+
         try:
             summary = self._summarize(config, to_compress, previous_summary or None, usage=usage)
         except Exception:
-            # Carrying on uncompressed beats failing the whole subsystem;
-            # the next turn will try again.
+            # Carrying on uncompressed beats failing the whole subsystem; back off
+            # before retrying so a broken summariser doesn't fail on every turn.
+            self._compress_failures += 1
+            self._compress_cooldown = min(2 ** (self._compress_failures - 1), 8)
             return messages
+        if call_counts is not None:
+            call_counts["llm"] = 1
         if not summary.strip():
+            self._compress_failures += 1
+            self._compress_cooldown = min(2 ** (self._compress_failures - 1), 8)
             return messages
 
+        self._compress_failures = 0
+        self._compress_cooldown = 0
+
+        summary_sections: list[str] = []
+        if task is not None and task_text:
+            summary_sections.append(task_text)
+        if pinned_refs:
+            summary_sections.append(f"{PINNED_REFS_HEADER}\n" + "\n\n---\n\n".join(pinned_refs))
+        summary_sections.append(f"{SUMMARY_HEADER}\n{summary}")
+        summary_content = "\n\n".join(summary_sections)
+
         if task is not None:
-            summary_msg = {**task, "content": f"{task_text}\n\n{SUMMARY_HEADER}\n{summary}"}
+            summary_msg = {**task, "content": summary_content}
         else:
-            summary_msg = {"role": "user", "content": f"{SUMMARY_HEADER}\n{summary}"}
+            summary_msg = {"role": "user", "content": summary_content}
+
+        # Avoid consecutive user messages (HTTP 400 on strict providers) when
+        # the kept tail starts with a user turn (e.g. a nudge prompt).
+        while to_keep and to_keep[0]["role"] == "user":
+            extra = str(to_keep.pop(0).get("content") or "").strip()
+            if extra:
+                summary_msg = {
+                    **summary_msg,
+                    "content": f"{summary_msg['content']}\n\n{extra}",
+                }
 
         return [*head, summary_msg, *to_keep]
 
@@ -183,6 +261,11 @@ class ContextManager:
             parts.append(f"{SUMMARY_HEADER}\n{previous_summary}")
         for msg in messages:
             role = msg.get("role", "unknown")
+            if _is_loaded_reference_message(msg):
+                parts.append(
+                    "[tool] (loaded reference card — preserved verbatim in context)"
+                )
+                continue
             content = str(msg.get("content") or "")[:2000]  # Truncate long entries
             # Tool calls carry no content, but show which files were examined
             if msg.get("tool_calls"):
@@ -223,6 +306,26 @@ class ContextManager:
             return registered.max_tokens, TokenBudgetSource.QUERIED
 
         return _infer_limit_from_name(config.model_name), TokenBudgetSource.INFERRED
+
+
+def _is_loaded_reference_message(msg: dict) -> bool:
+    """True if ``msg`` is a successful ``load_reference`` tool result worth pinning."""
+    if msg.get("role") != "tool" or msg.get("name") != "load_reference":
+        return False
+    content = str(msg.get("content") or "").strip()
+    if not content:
+        return False
+    return not content.startswith(("Error:", "You already loaded"))
+
+
+def _split_task_sections(content: str) -> tuple[str, str | None, list[str]]:
+    """Split a task message into ``(task_text, previous_summary, pinned_refs)``."""
+    before_summary, sum_sep, prev_summary = content.partition(f"\n\n{SUMMARY_HEADER}\n")
+    task_text, ref_sep, refs_blob = before_summary.partition(f"\n\n{PINNED_REFS_HEADER}\n")
+    pinned_refs: list[str] = []
+    if ref_sep and refs_blob.strip():
+        pinned_refs = [part.strip() for part in refs_blob.split("\n\n---\n\n") if part.strip()]
+    return task_text, (prev_summary if sum_sep else None), pinned_refs
 
 
 def _group_turns(messages: list[dict]) -> list[list[dict]]:

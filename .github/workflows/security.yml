@@ -55,7 +55,10 @@ jobs:
           # suppress it here with `--ignore-vuln GHSA-xxxx` and a reason, so the
           # exception lands in a reviewable diff rather than being blanket
           # ignored by continue-on-error.
-          pip-audit --desc
+          # Streamlit pulls in Pillow. Neither STRIDE-GPT
+          # nor Streamlit itself invoke ImageMath division or modulo.
+          # Remove when a patched Pillow is available (none as of 2026-12-22).
+          pip-audit --desc --ignore-vuln CVE-2026-137940
 
       - name: Upload security reports
         uses: actions/upload-artifact@v7

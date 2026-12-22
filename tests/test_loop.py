@@ -15,6 +15,7 @@ from stride_gpt.agent.context import ContextManager
 from stride_gpt.agent.evidence import MAX_SNIPPET_CHARS
 from stride_gpt.agent.html_report import render_html
 from stride_gpt.agent.loop import (
+    GRACE_ROUND_PROMPT,
     MAX_THREATS_PER_SUBSYSTEM,
     NUDGE_PROMPT,
     SubsystemAbortedError,
@@ -1973,6 +1974,62 @@ class TestAgentLoopProtocol:
         fake, _, _ = _run_subsystem(model_pair, sandbox_dir, steps, ctx)
 
         assert "summary of the first turn" in _last_tools_messages(fake)[1]["content"]
+
+    def test_oversized_last_read_leaves_only_the_grace_call(self, model_pair, sandbox_dir):
+        (sandbox_dir / "large.txt").write_text("example line\n" * 2000)
+        ctx = ContextManager(model_pair.worker, context_window=1024)
+        fake, counts, finding = _run_subsystem(
+            model_pair, sandbox_dir,
+            [_tool_turn(_read("a")), _tool_turn(_read("b", "large.txt")),
+             _grace_turn(_finish("f"))],
+            ctx, max_llm_calls=2,
+        )
+
+        assert counts["llm"] == len(fake.requests) == 3
+        assert finding.outcome == "budget_exhausted"
+        last_read = _last_tools_messages(fake)[-2]
+        assert last_read["tool_call_id"] == "b"
+        assert "example line" in last_read["content"]
+        assert json.loads(last_read["content"])["truncated"] is True
+
+    def test_compresses_oversized_history_before_grace_round_on_tool_budget_break(
+        self, model_pair, sandbox_dir
+    ):
+        """Breaking out of exploration on max_tool_calls must still compress an
+        oversized history before sending it into _grace_round."""
+        ctx = ContextManager(model_pair.worker, context_window=1)
+        steps = [
+            _tool_turn(_read("a", "app.py")),
+            _tool_turn(_read("b", "config.yaml")),
+            reply("summary before grace"),  # compression triggered before grace round
+            call_tools(_finish("f"), tools=REPORTING_TOOL_NAMES),
+        ]
+
+        fake, _, finding = _run_subsystem(
+            model_pair, sandbox_dir, steps, ctx, max_tool_calls=2
+        )
+
+        assert finding.outcome == "budget_exhausted"
+        assert "summary before grace" in _last_tools_messages(fake)[1]["content"]
+
+    def test_text_reply_on_final_llm_round_skips_contradictory_nudge_before_grace(
+        self, model_pair, sandbox_dir
+    ):
+        """On the last allowed LLM call, a text reply should go straight into
+        _grace_round without first appending NUDGE_PROMPT."""
+        steps = [
+            reply("Here are my preliminary notes.", tools=SUBSYSTEM_TOOL_NAMES),
+            call_tools(_finish("f"), tools=REPORTING_TOOL_NAMES),
+        ]
+
+        fake, _, finding = _run_subsystem(
+            model_pair, sandbox_dir, steps, max_llm_calls=1
+        )
+
+        assert finding.outcome == "budget_exhausted"
+        grace_messages = fake.requests[-1].messages
+        assert all(NUDGE_PROMPT not in m.get("content", "") for m in grace_messages)
+        assert GRACE_ROUND_PROMPT in grace_messages[-1]["content"]
 
 
 # ---------------------------------------------------------------------------

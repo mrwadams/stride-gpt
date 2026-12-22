@@ -9,11 +9,13 @@ import pytest
 from stride_gpt.agent.context import (
     COMPRESSION_THRESHOLD,
     DEFAULT_LIMITS,
+    PINNED_REFS_HEADER,
     SUMMARY_HEADER,
     ContextManager,
     _query_lm_studio_context,
 )
 from stride_gpt.core.schemas import LLMConfig, LLMResponse
+from tests.fakes import check_protocol
 
 
 def _make_config(model: str = "claude-sonnet-4-5-20250929") -> LLMConfig:
@@ -107,6 +109,32 @@ class TestCountTokens:
         msgs = [{"role": "user", "content": "a" * 400}]
         result = ctx.count_tokens(msgs)
         assert result == 100  # 400 chars / 4
+
+    @patch("stride_gpt.agent.context.litellm")
+    def test_fallback_includes_tool_calls_and_tools_schema(self, mock_litellm, ctx):
+        mock_litellm.token_counter.side_effect = Exception("boom")
+        msgs = [
+            {"role": "user", "content": "hi"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "a.py"}'}}
+                ],
+            },
+        ]
+        tools = [{"type": "function", "function": {"name": "read_file", "description": "x" * 400}}]
+        without_tools = ctx.count_tokens(msgs)
+        with_tools = ctx.count_tokens(msgs, tools=tools)
+        assert without_tools > 10  # tool_calls JSON counted
+        assert with_tools >= without_tools + 100  # tools schema counted
+
+    @patch("stride_gpt.agent.context.litellm")
+    def test_passes_tools_to_litellm_token_counter(self, mock_litellm, ctx):
+        mock_litellm.token_counter.return_value = 500
+        tools = [{"type": "function", "function": {"name": "read_file"}}]
+        assert ctx.count_tokens([{"role": "user", "content": "hi"}], tools=tools) == 500
+        assert mock_litellm.token_counter.call_args.kwargs["tools"] == tools
 
 
 # ---------------------------------------------------------------------------
@@ -265,6 +293,67 @@ class TestCompress:
         result = ctx_small.compress(llm_config, msgs)
         assert result[0]["role"] == "system"
         assert result[0]["content"] == "important system prompt"
+
+    @patch("stride_gpt.agent.context.call_llm")
+    def test_pins_loaded_reference_cards_across_recompressions(
+        self, mock_call_llm, ctx_small, llm_config
+    ):
+        mock_call_llm.side_effect = [_summary("first summary"), _summary("second summary")]
+        card_body = "# OWASP LLM Top 10\n" + ("LLM01 prompt injection detail. " * 200)
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "analyse the llm subsystem"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "ref1", "type": "function", "function": {"name": "load_reference", "arguments": '{"name": "genai"}'}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "ref1", "name": "load_reference", "content": card_body},
+            *_agent_history(turns=3, calls_per_turn=1, prefix="r")[2:],
+        ]
+
+        once = ctx_small.compress(llm_config, msgs)
+        assert PINNED_REFS_HEADER in once[1]["content"]
+        assert card_body.strip() in once[1]["content"]
+        # Summariser prompt did not waste tokens on the full card body.
+        assert card_body.strip() not in mock_call_llm.call_args_list[0].args[1][1]["content"]
+
+        # Second compression keeps the pinned card intact and replaces only the summary.
+        once.extend(_agent_history(turns=3, calls_per_turn=1, prefix="later")[2:])
+        twice = ctx_small.compress(llm_config, once)
+        assert card_body.strip() in twice[1]["content"]
+        assert twice[1]["content"].count(PINNED_REFS_HEADER) == 1
+        assert "second summary" in twice[1]["content"]
+        assert "first summary" not in twice[1]["content"]
+
+    @patch("stride_gpt.agent.context.call_llm")
+    def test_merges_leading_user_turn_to_avoid_consecutive_user_messages(
+        self, mock_call_llm, ctx_small, llm_config
+    ):
+        mock_call_llm.return_value = _summary("summary text")
+        msgs = _agent_history(turns=4, calls_per_turn=1)
+        msgs.append({"role": "user", "content": "Continue using tools."})
+
+        result = ctx_small.compress(llm_config, msgs)
+        assert check_protocol(result, tools_offered=True) == []
+        assert "Continue using tools." in result[1]["content"]
+
+    @patch("stride_gpt.agent.context.call_llm")
+    def test_failed_compression_backs_off_and_does_not_bill_call_count(
+        self, mock_call_llm, ctx_small, llm_config
+    ):
+        mock_call_llm.side_effect = RuntimeError("summariser unavailable")
+        msgs = _agent_history(turns=6, calls_per_turn=1)
+        counts = {"llm": 0}
+
+        assert ctx_small.compress(llm_config, msgs, call_counts=counts) is msgs
+        assert counts["llm"] == 0
+        # Cooldown suppresses an immediate retry on the next turn.
+        assert ctx_small.needs_compression(msgs) is False
+        # After cooldown elapses, needs_compression becomes True again.
+        assert ctx_small.needs_compression(msgs) is True
 
 
 class TestQueryLMStudioContext:

@@ -330,6 +330,7 @@ def _persist_quick_intermediates(
         references_loaded=result.references_loaded,
         llm_calls=result.llm_calls,
         tool_calls=result.tool_calls,
+        token_usage=result.token_usage,
     )
     written = write_intermediates(output, manifest=manifest)
     for path in written:
@@ -1216,7 +1217,7 @@ def analyze(
 
 @app.command()
 def quick(
-    worker_model: Annotated[str | None, typer.Option(help="Worker model — default tier, handles fallback / retry calls. A fast, low-cost model is usually fine here. Uses saved config if omitted.")] = None,
+    worker_model: Annotated[str | None, typer.Option(help="Worker model — handles all quick calls, including retries, when no architect is configured. Uses saved config if omitted.")] = None,
     worker_api_key: Annotated[str | None, typer.Option(help="Worker API key.")] = None,
     worker_api_base: Annotated[str | None, typer.Option(help="Worker API base URL (LM Studio).")] = None,
     worker_max_tokens: Annotated[int | None, typer.Option(help="Worker per-call output token cap.")] = None,
