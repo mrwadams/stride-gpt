@@ -28,7 +28,10 @@ trusted publisher on PyPI instead:
    (Settings → Environments → New environment). Optionally add a required
    reviewer so a human approves each publish.
 
-### Docker Hub secrets
+### Docker Hub environment and secrets
+
+Under Settings → Environments, create `dockerhub`. Choose **Selected branches
+and tags** and add only a tag rule matching `v*.*.*` to match the release workflow.
 
 The UI image publishes to the public `mrwadams/stridegpt` repository (free tier
 covers public pushes). Add two repository secrets under

@@ -54,7 +54,9 @@ jobs:
       - name: Run Bandit and pip-audit
         run: |
           uv run --with 'bandit[toml]' bandit -c pyproject.toml -r . -f txt -ll -ii
-          uv run --with pip-audit pip-audit --desc
+          # Match security.yml. Streamlit requires Pillow, but neither application
+          # uses ImageMath division or modulo. Remove once Pillow ships a fix.
+          uv run --with pip-audit pip-audit --desc --ignore-vuln CVE-2026-137940
 
   test:
     name: Test (Python ${{ matrix.python-version }})
