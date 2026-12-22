@@ -39,7 +39,7 @@ stride-gpt = "stride_gpt.cli:main"
 
 [dependency-groups]
 dev = [
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "pytest>=8.4",
     "ruff==0.17.6",
     "types-defusedxml>=0.7.0.20260504",
