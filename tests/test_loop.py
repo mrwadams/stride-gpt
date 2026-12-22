@@ -1975,6 +1975,23 @@ class TestAgentLoopProtocol:
 
         assert "summary of the first turn" in _last_tools_messages(fake)[1]["content"]
 
+    def test_oversized_last_read_leaves_only_the_grace_call(self, model_pair, sandbox_dir):
+        (sandbox_dir / "large.txt").write_text("example line\n" * 2000)
+        ctx = ContextManager(model_pair.worker, context_window=1024)
+        fake, counts, finding = _run_subsystem(
+            model_pair, sandbox_dir,
+            [_tool_turn(_read("a")), _tool_turn(_read("b", "large.txt")),
+             _grace_turn(_finish("f"))],
+            ctx, max_llm_calls=2,
+        )
+
+        assert counts["llm"] == len(fake.requests) == 3
+        assert finding.outcome == "budget_exhausted"
+        last_read = _last_tools_messages(fake)[-2]
+        assert last_read["tool_call_id"] == "b"
+        assert "example line" in last_read["content"]
+        assert json.loads(last_read["content"])["truncated"] is True
+
     def test_compresses_oversized_history_before_grace_round_on_tool_budget_break(
         self, model_pair, sandbox_dir
     ):

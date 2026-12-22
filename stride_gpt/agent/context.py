@@ -113,6 +113,29 @@ class ContextManager:
         tokens = self.count_tokens(messages, tools=tools)
         return tokens > int(self.context_window * COMPRESSION_THRESHOLD)
 
+    def shorten_tool_results(self, messages: list[dict]) -> list[dict]:
+        """Keep tool pairs and reference cards intact when no summary call remains."""
+        results = [
+            i for i, msg in enumerate(messages)
+            if msg["role"] == "tool" and not _is_loaded_reference_message(msg)
+        ]
+        if not results:
+            return messages
+        # Share a quarter of the window using the fallback estimate of four
+        # characters per token. Leave room for the task, cards and reporting.
+        limit = max(1, int(self.context_window * KEEP_RECENT_FRACTION * 4) // len(results))
+        shortened = messages.copy()
+        for i in results:
+            content = messages[i]["content"]
+            if len(content) <= limit:
+                continue
+            excerpt = json.dumps(
+                {"truncated": True, "excerpt": content[:limit]}, ensure_ascii=False
+            )
+            if len(excerpt) < len(content):
+                shortened[i] = {**messages[i], "content": excerpt}
+        return shortened
+
     def compress(
         self,
         config: LLMConfig,
@@ -135,9 +158,8 @@ class ContextManager:
 
         Returns ``messages`` itself (the same object) when there is nothing
         to compress or the summary couldn't be produced.
-        ``call_counts["llm"]`` is set to the calls made: one when a summary was
-        requested, even if it failed, and none when there was nothing to
-        compress.
+        A returned response counts as one LLM call, even if empty.
+        Exceptions and skipped summaries leave the counter unchanged.
 
         `config` is the LLM used to *perform* the summarization (an architect-
         tier reasoning task). The context window the ContextManager tracks is

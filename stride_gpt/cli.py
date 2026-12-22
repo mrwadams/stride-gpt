@@ -1217,7 +1217,7 @@ def analyze(
 
 @app.command()
 def quick(
-    worker_model: Annotated[str | None, typer.Option(help="Worker model — default tier, handles fallback / retry calls. A fast, low-cost model is usually fine here. Uses saved config if omitted.")] = None,
+    worker_model: Annotated[str | None, typer.Option(help="Worker model — handles all quick calls, including retries, when no architect is configured. Uses saved config if omitted.")] = None,
     worker_api_key: Annotated[str | None, typer.Option(help="Worker API key.")] = None,
     worker_api_base: Annotated[str | None, typer.Option(help="Worker API base URL (LM Studio).")] = None,
     worker_max_tokens: Annotated[int | None, typer.Option(help="Worker per-call output token cap.")] = None,

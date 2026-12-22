@@ -1041,9 +1041,13 @@ The files listed above belong to those subsystems. You can read them to understa
             # Ensure an oversized history (e.g. after breaking on max_tool_calls)
             # is compressed before sending it into the grace round.
             if ctx.needs_compression(messages, tools=REPORTING_TOOLS):
-                messages = _compress_messages(
-                    models, ctx, messages, run, phase_usage=phase_usage
-                )
+                if max_llm_calls and run.llm_calls >= max_llm_calls:
+                    # Only the reporting call can go beyond the approved cap.
+                    messages = ctx.shorten_tool_results(messages)
+                else:
+                    messages = _compress_messages(
+                        models, ctx, messages, run, phase_usage=phase_usage
+                    )
             _grace_round(models, messages, run, progress, phase_usage=phase_usage)
         return run.finding()
     except Exception as e:
