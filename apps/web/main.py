@@ -306,15 +306,6 @@ def render_guided_description_builder(*, wrap_in_expander=False):
                 )
 
 
-# Function to get available models from LM Studio Server
-def get_lm_studio_models(endpoint, api_key):
-    models, error_message = fetch_lm_studio_models(endpoint, api_key)
-    if error_message:
-        st.error(error_message)
-    return models
-
-
-
 # Function to get user input for the application description and key details
 def render_github_repo_input():
     """Render the optional GitHub repository URL field and analyse on change.
