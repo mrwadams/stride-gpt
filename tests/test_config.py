@@ -148,6 +148,7 @@ class TestGetApiKeyWorkerFallback:
             "GOOGLE_API_KEY",
             "DEEPSEEK_API_KEY",
             "OPENROUTER_API_KEY",
+            "TRUSTEDROUTER_API_KEY",
             "GROQ_API_KEY",
             "MISTRAL_API_KEY",
         ):
@@ -188,7 +189,7 @@ class TestGetApiKeyWorkerFallback:
 
     @pytest.mark.parametrize(
         "provider",
-        ["DeepSeek", "OpenRouter", "Groq", "Mistral", "Anthropic", "OpenAI", "Google AI"],
+        ["DeepSeek", "OpenRouter", "TrustedRouter", "Groq", "Mistral", "Anthropic", "OpenAI", "Google AI"],
     )
     def test_does_not_leak_other_provider_keys(self, provider, monkeypatch):
         """When a cloud provider's own env var is unset, never substitute
@@ -208,7 +209,7 @@ class TestGetApiKeyWorkerFallback:
 
     @pytest.mark.parametrize(
         "provider",
-        ["DeepSeek", "OpenRouter", "Groq", "Mistral"],
+        ["DeepSeek", "OpenRouter", "TrustedRouter", "Groq", "Mistral"],
     )
     def test_cloud_provider_accepts_stride_gpt_api_key_override(self, provider, monkeypatch):
         self._clear_all(monkeypatch)

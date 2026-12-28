@@ -31,6 +31,7 @@ name in `--worker-model` / `--architect-model`:
 | `groq/` | `GROQ_API_KEY` |
 | `deepseek/` | `DEEPSEEK_API_KEY` |
 | `openrouter/` | `OPENROUTER_API_KEY` |
+| `trustedrouter/` | `TRUSTEDROUTER_API_KEY` |
 
 `STRIDE_GPT_API_KEY`, or `--worker-api-key`, overrides the worker key. The architect key comes
 from its provider's env var or `--architect-api-key`. Never write a key into a file in the repo

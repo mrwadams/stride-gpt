@@ -576,7 +576,7 @@ def get_api_key(config: dict[str, Any], *, tier: str = "worker") -> str:
 
     # Worker tier — generic single-key override for known cloud providers only.
     # Never fall back to another provider's branded env var (e.g. ANTHROPIC_API_KEY
-    # for DeepSeek/Groq/OpenRouter), which would send one vendor's key to another.
+    # for DeepSeek/Groq/OpenRouter/TrustedRouter), which would send one vendor's key to another.
     return os.environ.get("STRIDE_GPT_API_KEY", "")
 
 

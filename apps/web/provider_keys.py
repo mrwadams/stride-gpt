@@ -34,6 +34,7 @@ PROVIDER_API_KEY_STATE: dict[str, str] = {
     "Groq API": "groq_api_key",
     "DeepSeek API": "deepseek_api_key",
     "OpenRouter API": "openrouter_api_key",
+    "TrustedRouter API": "trustedrouter_api_key",
 }
 
 # provider_key (LLMConfig.provider) -> server-side environment variable name.

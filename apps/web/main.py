@@ -820,9 +820,11 @@ st.sidebar.header("How to use STRIDE GPT")
 with st.sidebar:
     # Add model selection input field to the sidebar
     # Build provider list from registry (use provider_key as selectbox values)
-    # OpenRouter is CLI-only for now.
+    # OpenRouter and TrustedRouter are CLI-only for now.
     _provider_keys = [
-        p.provider_key for p in _PROVIDERS.values() if p.provider_key != "OpenRouter API"
+        p.provider_key
+        for p in _PROVIDERS.values()
+        if p.provider_key not in ("OpenRouter API", "TrustedRouter API")
     ]
     model_provider = st.selectbox(
         "Select your preferred model provider:",

@@ -77,7 +77,7 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
     prefix = get_litellm_prefix(config.provider)
     if (
         prefix
-        and config.provider != "LM Studio Server"
+        and config.provider not in ("LM Studio Server", "TrustedRouter API")
         and config.model_name.startswith(prefix)
     ):
         model = config.model_name
@@ -104,6 +104,14 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
             kwargs["api_base"] = base if base.endswith("/v1") else f"{base}/v1"
         else:
             kwargs["api_base"] = base
+
+    # --- TrustedRouter specifics ---
+    if config.provider == "TrustedRouter API" and provider_info is not None:
+        # Routed through LiteLLM's openai/ prefix. Without an explicit key that
+        # path falls back to OPENAI_API_KEY, which must not go to another host.
+        kwargs["api_key"] = api_key or LOCAL_PLACEHOLDER_API_KEY
+        kwargs.setdefault("api_base", provider_info.default_api_base)
+        kwargs["extra_headers"] = {"X-Title": "STRIDE GPT"}
 
     # JSON mode
     if isinstance(config.response_format, dict) and config.provider == "DeepSeek API":
