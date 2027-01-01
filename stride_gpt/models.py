@@ -11,6 +11,7 @@ Provider model listing pages:
   - Groq:       https://console.groq.com/docs/models
   - DeepSeek:   https://api-docs.deepseek.com/quick_start/models
   - OpenRouter: https://openrouter.ai/models
+  - TrustedRouter: https://api.trustedrouter.com/v1/models
 """
 
 from __future__ import annotations
@@ -139,6 +140,20 @@ PROVIDERS: dict[str, ProviderInfo] = {
         api_key_url="https://openrouter.ai/settings/keys",
         setup_instructions=(
             "1. Enter your [OpenRouter API key](https://openrouter.ai/settings/keys) "
+            "and chosen model below 🔑\n"
+            "2. Provide details of the application that you would like to threat model  📝\n"
+            "3. Generate a threat list, attack tree and/or mitigating controls for your application 🚀"
+        ),
+    ),
+    "TrustedRouter": ProviderInfo(
+        name="TrustedRouter",
+        provider_key="TrustedRouter API",
+        litellm_prefix="openai/",
+        env_var="TRUSTEDROUTER_API_KEY",
+        default_api_base="https://api.trustedrouter.com/v1",
+        api_key_url="https://trustedrouter.com/console/api-keys?utm_source=stride-gpt",
+        setup_instructions=(
+            "1. Enter your [TrustedRouter API key](https://trustedrouter.com/console/api-keys?utm_source=stride-gpt) "
             "and chosen model below 🔑\n"
             "2. Provide details of the application that you would like to threat model  📝\n"
             "3. Generate a threat list, attack tree and/or mitigating controls for your application 🚀"
@@ -394,6 +409,114 @@ MODELS: list[ModelInfo] = [
         default_tokens=64000,
         max_tokens=1048576,
         help_text="Kimi K3 routed via OpenRouter.",
+    ),
+    # --- TrustedRouter ---
+    # A shortlist of tool-capable models; the wizard's "Custom" option takes any
+    # other id from https://api.trustedrouter.com/v1/models. Context lengths and
+    # image support are taken from that list.
+    ModelInfo(
+        model_id="anthropic/claude-opus-5.5",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1000000,
+        supports_vision=True,
+        help_text="Claude Opus 5.5 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="anthropic/claude-sonnet-5.5",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1000000,
+        supports_vision=True,
+        help_text="Claude Sonnet 5.5 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="openai/gpt-6-astra",
+        provider_key="TrustedRouter API",
+        default_tokens=128000,
+        max_tokens=1050000,
+        supports_vision=True,
+        help_text="GPT-6 Astra routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="openai/gpt-6.1-sol",
+        provider_key="TrustedRouter API",
+        default_tokens=128000,
+        max_tokens=1050000,
+        supports_vision=True,
+        help_text="GPT-6.1 Sol routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="google/gemini-3.8-flash",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="Gemini 3.8 Flash routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="deepseek/deepseek-v4.1-flash",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="DeepSeek V4.1 Flash routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="moonshotai/kimi-k3",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="Kimi K3 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="x-ai/grok-4.7",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=500000,
+        supports_vision=True,
+        help_text="Grok 4.7 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="qwen/qwen3.8-max",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1000000,
+        supports_vision=True,
+        help_text="Qwen3.8 Max routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="z-ai/glm-5.3",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="GLM 5.3 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="mistralai/mistral-large-4",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="Mistral Large 4 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="minimax/minimax-m4",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="MiniMax M4 routed via TrustedRouter.",
+    ),
+    ModelInfo(
+        model_id="meta-llama/llama-4-maverick",
+        provider_key="TrustedRouter API",
+        default_tokens=64000,
+        max_tokens=524288,
+        supports_vision=True,
+        help_text="Llama 4 Maverick routed via TrustedRouter.",
     ),
     # --- LM Studio (no static models — discovered at runtime) ---
 ]

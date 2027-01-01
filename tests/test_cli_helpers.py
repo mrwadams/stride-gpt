@@ -54,6 +54,13 @@ class TestResolveProvider:
         assert provider == "OpenRouter API"
         assert name == expected_name
 
+    def test_trustedrouter_keeps_inner_vendor_prefix(self):
+        """TrustedRouter ids carry a vendor prefix too, including openai/."""
+        assert cli._resolve_provider("trustedrouter/openai/gpt-6.1-sol") == (
+            "TrustedRouter API",
+            "openai/gpt-6.1-sol",
+        )
+
     def test_unprefixed_defaults_to_openai(self):
         """An unprefixed string defaults to OpenAI with the full name intact —
         the documented catch-all for OpenAI-compatible endpoints."""

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from stride_gpt.core.llm import _build_litellm_kwargs
+from unittest.mock import patch
+
+import httpx
+import litellm
+
+from stride_gpt.core.llm import _build_litellm_kwargs, call_llm
 from stride_gpt.core.schemas import LLMConfig
 
 
@@ -193,3 +198,67 @@ class TestLMStudioKwargs:
         )
         kwargs = _build_litellm_kwargs(cfg)
         assert kwargs["model"] == "openai/openai/gpt-oss-20b"
+
+
+class TestTrustedRouterKwargs:
+    @staticmethod
+    def _config(**overrides) -> LLMConfig:
+        return LLMConfig(
+            **{
+                "provider": "TrustedRouter API",
+                "model_name": "openai/gpt-6.1-sol",
+                "api_key": "tr-key",
+                **overrides,
+            }
+        )
+
+    def test_vendor_prefix_survives_and_endpoint_is_set(self):
+        """LiteLLM strips one openai/, so an openai/ model id needs ours in front."""
+        kwargs = _build_litellm_kwargs(self._config())
+        assert kwargs["model"] == "openai/openai/gpt-6.1-sol"
+        assert kwargs["api_base"] == "https://api.trustedrouter.com/v1"
+        assert kwargs["extra_headers"] == {"X-Title": "STRIDE GPT"}
+        # The header is ours alone; no other provider's request changes.
+        assert "extra_headers" not in _build_litellm_kwargs(self._config(provider="OpenRouter API"))
+
+    def test_openai_key_is_never_sent(self, monkeypatch):
+        """With no key, LiteLLM's openai/ path would pick up OPENAI_API_KEY."""
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-secret")
+        kwargs = _build_litellm_kwargs(self._config(api_key=""))
+        assert kwargs["api_key"] == "not-needed"
+
+    def test_request_on_the_wire(self):
+        """Run LiteLLM for real against a mocked transport."""
+        sent: list[httpx.Request] = []
+
+        def reply(_client, request, **_kwargs):
+            sent.append(request)
+            return httpx.Response(
+                200,
+                request=request,
+                json={
+                    "id": "x",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-6.1-sol",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": "ok"},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            )
+
+        litellm.in_memory_llm_clients_cache.flush_cache()
+        with patch.object(httpx.Client, "send", reply):
+            response = call_llm(self._config(), [{"role": "user", "content": "hi"}])
+
+        assert response.content == "ok"
+        (request,) = sent
+        assert str(request.url) == "https://api.trustedrouter.com/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer tr-key"
+        assert request.headers["x-title"] == "STRIDE GPT"
+        assert b'"model":"openai/gpt-6.1-sol"' in request.content.replace(b": ", b":")
