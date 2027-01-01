@@ -294,9 +294,33 @@ class TestRenderCards:
                 "AML.T0051", "LLM Prompt Injection", ["AML.TA0005"]
             )],
         )
-        md = refresh_module.render_atlas_card(catalog, "ATLAS-2026.05")
+        md = refresh_module.render_atlas_card(catalog, "ATLAS-2026.12")
         assert "name: mitre_atlas" in md
         assert "MITRE_ATTACK" in md
         assert "do not invent" in md.lower()
-        assert "ATLAS-2026.05" in md
+        assert "ATLAS-2026.12" in md
         assert "AML.T0051" in md
+
+    def test_atlas_card_orders_tactics_as_upstream_matrix(self, refresh_module, capsys):
+        """Every ATLAS 2026.12 tactic renders in the matrix's `tactic_refs`
+        order, without the unknown-tactic warning."""
+        upstream_order = [
+            "AML.TA0002", "AML.TA0003", "AML.TA0001", "AML.TA0004", "AML.TA0000",
+            "AML.TA0005", "AML.TA0006", "AML.TA0012", "AML.TA0007", "AML.TA0016",
+            "AML.TA0013", "AML.TA0008", "AML.TA0015", "AML.TA0009", "AML.TA0014",
+            "AML.TA0010", "AML.TA0011",
+        ]
+        catalog = refresh_module.Catalog(
+            tactics={
+                tid: refresh_module.Tactic(tid, f"Tactic {tid}", tid)
+                for tid in upstream_order
+            },
+            techniques=[
+                refresh_module.Technique(f"AML.T{n:04d}", f"Technique {n}", [tid])
+                for n, tid in enumerate(upstream_order)
+            ],
+        )
+        md = refresh_module.render_atlas_card(catalog, "ATLAS-2026.12")
+        assert "not in canonical order" not in capsys.readouterr().err
+        positions = [md.index(f"({tid})") for tid in upstream_order]
+        assert positions == sorted(positions)
