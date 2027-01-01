@@ -11,6 +11,7 @@ Provider model listing pages:
   - Groq:       https://console.groq.com/docs/models
   - DeepSeek:   https://api-docs.deepseek.com/quick_start/models
   - OpenRouter: https://openrouter.ai/models
+  - Atlas Cloud: https://www.atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=stride-gpt
 """
 
 from __future__ import annotations
@@ -139,6 +140,21 @@ PROVIDERS: dict[str, ProviderInfo] = {
         api_key_url="https://openrouter.ai/settings/keys",
         setup_instructions=(
             "1. Enter your [OpenRouter API key](https://openrouter.ai/settings/keys) "
+            "and chosen model below 🔑\n"
+            "2. Provide details of the application that you would like to threat model  📝\n"
+            "3. Generate a threat list, attack tree and/or mitigating controls for your application 🚀"
+        ),
+    ),
+    "Atlas Cloud": ProviderInfo(
+        name="Atlas Cloud",
+        provider_key="Atlas Cloud API",
+        # OpenAI-compatible gateway: LiteLLM's openai/ route plus the fixed base URL.
+        litellm_prefix="openai/",
+        env_var="ATLASCLOUD_API_KEY",
+        default_api_base="https://api.atlascloud.ai/v1",
+        api_key_url="https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=stride-gpt",
+        setup_instructions=(
+            "1. Enter your [Atlas Cloud API key](https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=stride-gpt) "
             "and chosen model below 🔑\n"
             "2. Provide details of the application that you would like to threat model  📝\n"
             "3. Generate a threat list, attack tree and/or mitigating controls for your application 🚀"
@@ -394,6 +410,47 @@ MODELS: list[ModelInfo] = [
         default_tokens=64000,
         max_tokens=1048576,
         help_text="Kimi K3 routed via OpenRouter.",
+    ),
+    # --- Atlas Cloud ---
+    # A shortlist; the wizard's "Custom" option takes any other id from
+    # https://www.atlascloud.ai/models?utm_source=github&utm_medium=link&utm_campaign=stride-gpt. Ids are vendor/model.
+    ModelInfo(
+        model_id="deepseek-ai/deepseek-v4.1-flash",
+        provider_key="Atlas Cloud API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="DeepSeek V4.1 Flash on Atlas Cloud: fast and cheap, 1M context.",
+    ),
+    ModelInfo(
+        model_id="deepseek-ai/deepseek-v4-pro",
+        provider_key="Atlas Cloud API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        help_text="DeepSeek V4 Pro on Atlas Cloud, with stronger reasoning and coding.",
+    ),
+    ModelInfo(
+        model_id="moonshotai/kimi-k3",
+        provider_key="Atlas Cloud API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="Kimi K3 on Atlas Cloud.",
+    ),
+    ModelInfo(
+        model_id="zai-org/glm-5.2",
+        provider_key="Atlas Cloud API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        help_text="GLM 5.2 on Atlas Cloud.",
+    ),
+    ModelInfo(
+        model_id="qwen/qwen3.8-27b",
+        provider_key="Atlas Cloud API",
+        default_tokens=64000,
+        max_tokens=1048576,
+        supports_vision=True,
+        help_text="Qwen3.8 27B on Atlas Cloud.",
     ),
     # --- LM Studio (no static models — discovered at runtime) ---
 ]

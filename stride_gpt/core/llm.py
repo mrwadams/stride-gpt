@@ -77,7 +77,7 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
     prefix = get_litellm_prefix(config.provider)
     if (
         prefix
-        and config.provider != "LM Studio Server"
+        and config.provider not in ("LM Studio Server", "Atlas Cloud API")
         and config.model_name.startswith(prefix)
     ):
         model = config.model_name
@@ -96,6 +96,11 @@ def _build_litellm_kwargs(config: LLMConfig) -> dict:
         "model": model,
         "api_key": api_key,
     }
+
+    # Atlas Cloud is reached through LiteLLM's openai/ route, so it needs its own
+    # base URL; an explicit api_base below still overrides it.
+    if config.provider == "Atlas Cloud API" and provider_info and provider_info.default_api_base:
+        kwargs["api_base"] = provider_info.default_api_base
 
     # Custom endpoint (normalize trailing slash and avoid doubling /v1 for LM Studio)
     if config.api_base:

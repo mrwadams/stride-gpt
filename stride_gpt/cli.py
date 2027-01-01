@@ -1024,6 +1024,8 @@ def _resolve_provider(model: str) -> tuple[str, str]:
         # Checked first: an OpenRouter slug carries its own vendor prefix
         # (openrouter/anthropic/claude-opus-5), and only the outer one is ours.
         "openrouter/": "OpenRouter API",
+        # Same for Atlas Cloud ids: atlascloud/deepseek-ai/deepseek-v4.1-flash.
+        "atlascloud/": "Atlas Cloud API",
         "anthropic/": "Anthropic API",
         "mistral/": "Mistral API",
         "groq/": "Groq API",

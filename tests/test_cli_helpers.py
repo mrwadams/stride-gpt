@@ -32,6 +32,7 @@ class TestResolveProvider:
             ("google/gemini-x", "Google AI API", "gemini-x"),
             ("deepseek/deepseek-v4-pro", "DeepSeek API", "deepseek-v4-pro"),
             ("openrouter/qwen3-max", "OpenRouter API", "qwen3-max"),
+            ("atlascloud/qwen/qwen3.8-27b", "Atlas Cloud API", "qwen/qwen3.8-27b"),
         ],
     )
     def test_known_prefixes(self, model, expected_provider, expected_name):
@@ -53,6 +54,11 @@ class TestResolveProvider:
         provider, name = cli._resolve_provider(model)
         assert provider == "OpenRouter API"
         assert name == expected_name
+
+    def test_atlascloud_keeps_inner_vendor_prefix(self):
+        provider, name = cli._resolve_provider("atlascloud/deepseek-ai/deepseek-v4.1-flash")
+        assert provider == "Atlas Cloud API"
+        assert name == "deepseek-ai/deepseek-v4.1-flash"
 
     def test_unprefixed_defaults_to_openai(self):
         """An unprefixed string defaults to OpenAI with the full name intact —
@@ -211,7 +217,7 @@ class TestWorkerKeyMatchesWorkerProvider:
     def _clean_env(self, monkeypatch):
         for var in (
             "STRIDE_GPT_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
-            "GOOGLE_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY",
+            "GOOGLE_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "ATLASCLOUD_API_KEY",
             "MISTRAL_API_KEY", "GROQ_API_KEY",
         ):
             monkeypatch.delenv(var, raising=False)
@@ -223,6 +229,14 @@ class TestWorkerKeyMatchesWorkerProvider:
         pair = cli._build_model_pair(worker_model="openrouter/deepseek/deepseek-v4-pro")
         assert pair.worker.provider == "OpenRouter API"
         assert pair.worker.api_key == "sk-openrouter"
+
+    def test_atlascloud_key_is_read_from_its_own_env_var(self, monkeypatch):
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-deepseek-saved")
+        monkeypatch.setenv("ATLASCLOUD_API_KEY", "sk-atlas")
+        pair = cli._build_model_pair(worker_model="atlascloud/deepseek-ai/deepseek-v4.1-flash")
+        assert pair.worker.provider == "Atlas Cloud API"
+        assert pair.worker.model_name == "deepseek-ai/deepseek-v4.1-flash"
+        assert pair.worker.api_key == "sk-atlas"
 
     def test_another_providers_key_is_never_substituted(self, monkeypatch):
         """With no key for the named provider, exit — never reach for

@@ -193,3 +193,23 @@ class TestLMStudioKwargs:
         )
         kwargs = _build_litellm_kwargs(cfg)
         assert kwargs["model"] == "openai/openai/gpt-oss-20b"
+
+
+class TestAtlasCloudKwargs:
+    def test_routes_through_openai_protocol_with_fixed_base(self):
+        cfg = LLMConfig(
+            provider="Atlas Cloud API",
+            model_name="deepseek-ai/deepseek-v4.1-flash",
+            api_key="fake",
+        )
+        kwargs = _build_litellm_kwargs(cfg)
+        assert kwargs["model"] == "openai/deepseek-ai/deepseek-v4.1-flash"
+        assert kwargs["api_base"] == "https://api.atlascloud.ai/v1"
+
+    def test_openai_named_model_still_gets_routing_prefix(self):
+        cfg = LLMConfig(provider="Atlas Cloud API", model_name="openai/gpt-x", api_key="fake")
+        assert _build_litellm_kwargs(cfg)["model"] == "openai/openai/gpt-x"
+
+    def test_other_providers_get_no_default_base(self):
+        cfg = LLMConfig(provider="OpenAI API", model_name="gpt-6-sol", api_key="fake")
+        assert "api_base" not in _build_litellm_kwargs(cfg)
