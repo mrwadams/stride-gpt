@@ -151,8 +151,15 @@ class TestLoadReference:
 
     def test_mitre_atlas_card_has_llm_techniques(self):
         text = load_reference("mitre_atlas")
-        for tid in ("AML.T0051", "AML.T0054", "AML.T0024", "AML.T0056", "AML.T0029"):
+        for tid in ("AML.T0051", "AML.T0054", "AML.T0024", "AML.T0085", "AML.T0029"):
             assert tid in text, f"missing {tid} in mitre_atlas"
+
+    def test_mitre_atlas_card_omits_removed_techniques(self):
+        """IDs that ATLAS moved elsewhere must not be offered to the model."""
+        text = load_reference("mitre_atlas")
+        for tid in ("AML.T0019", "AML.T0058", "AML.T0104", "AML.T0056", "AML.T0057"):
+            assert f"**{tid}**" not in text, f"removed {tid} still in mitre_atlas"
+        assert "**AML.T0115**" in text
 
     def test_mitre_atlas_card_specifies_schema_addition(self):
         text = load_reference("mitre_atlas")

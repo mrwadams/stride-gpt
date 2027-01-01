@@ -43,7 +43,7 @@ ATTACK_URL = (
 # ATLAS publishes dated YAML files in dist/v6/ (ATLAS-YYYY.MM.yaml).
 # ATLAS-latest.yaml is a pointer file (one line: the current filename), not
 # the data itself — always pin a dated file here so refreshes are reproducible.
-ATLAS_VERSION = "ATLAS-2026.05"
+ATLAS_VERSION = "ATLAS-2026.12"
 ATLAS_URL = (
     f"https://raw.githubusercontent.com/mitre-atlas/atlas-data/main/"
     f"dist/v6/{ATLAS_VERSION}.yaml"
@@ -68,17 +68,18 @@ ATTACK_TACTIC_ORDER: list[str] = [
 ATLAS_TACTIC_ORDER: list[str] = [
     "AML.TA0002",  # Reconnaissance
     "AML.TA0003",  # Resource Development
+    "AML.TA0001",  # AI Attack Adaptation
     "AML.TA0004",  # Initial Access
     "AML.TA0000",  # AI Model Access
     "AML.TA0005",  # Execution
     "AML.TA0006",  # Persistence
     "AML.TA0012",  # Privilege Escalation
-    "AML.TA0007",  # Defense Evasion
+    "AML.TA0007",  # Stealth
+    "AML.TA0016",  # Defense Impairment
     "AML.TA0013",  # Credential Access
     "AML.TA0008",  # Discovery
     "AML.TA0015",  # Lateral Movement
     "AML.TA0009",  # Collection
-    "AML.TA0001",  # AI Attack Staging
     "AML.TA0014",  # Command and Control
     "AML.TA0010",  # Exfiltration
     "AML.TA0011",  # Impact
