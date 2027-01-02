@@ -146,6 +146,38 @@ class TestObjectWrappedCells:
         assert "Orders DB [%c4Technology%]" in labels
 
 
+# Text placed on a connector is saved as a vertex whose parent is the edge. This
+# is what "Connector with Label" from the General palette writes, and what
+# draw.io adds for every further label on a connector.
+EDGE_LABEL_XML = """<mxGraphModel><root>
+  <mxCell id="0"/><mxCell id="1" parent="0"/>
+  <mxCell id="u" value="User" vertex="1" parent="1" style="ellipse;"><mxGeometry/></mxCell>
+  <mxCell id="w" value="Web App" vertex="1" parent="1" style="rounded=1;"><mxGeometry/></mxCell>
+  <mxCell id="d" value="Database" vertex="1" parent="1" style="shape=cylinder;"><mxGeometry/></mxCell>
+  <mxCell id="e" value="" edge="1" source="u" target="w" parent="1"><mxGeometry/></mxCell>
+  <mxCell id="l" value="HTTPS" vertex="1" connectable="0" parent="e" style="edgeLabel;"><mxGeometry/></mxCell>
+  <mxCell id="f" value="SQL" edge="1" source="w" target="d" parent="1"><mxGeometry/></mxCell>
+  <object label="no TLS" id="m">
+    <mxCell vertex="1" connectable="0" parent="f" style="edgeLabel;"><mxGeometry/></mxCell>
+  </object>
+</root></mxGraphModel>"""
+
+
+class TestLabelsPlacedOnConnectors:
+    def test_label_belongs_to_the_connection(self):
+        assert parse_drawio_xml(EDGE_LABEL_XML)["connections"] == [
+            {"label": "HTTPS", "from": "User", "to": "Web App"},
+            {"label": "SQL, no TLS", "from": "Web App", "to": "Database"},
+        ]
+
+    def test_label_is_not_a_component(self):
+        labels = [c["label"] for c in parse_drawio_xml(EDGE_LABEL_XML)["components"]]
+        assert labels == ["User", "Web App", "Database"]
+
+    def test_labelled_connector_is_not_a_trust_boundary(self):
+        assert parse_drawio_xml(EDGE_LABEL_XML)["trust_boundaries"] == []
+
+
 class TestMalformedAndMaliciousInput:
     def test_empty_string_returns_empty_structures(self):
         assert parse_drawio_xml("") == {

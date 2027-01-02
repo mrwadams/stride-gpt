@@ -84,6 +84,7 @@ def parse_drawio_xml(xml: str) -> dict:
     id_label: dict[str, str] = {}
     id_parent: dict[str, str] = {}
     id_style: dict[str, str] = {}
+    edge_ids: set[str] = set()
     for c in cells:
         wrapper = wrappers.get(c)
         cid = cell_ids[c] = (c if wrapper is None else wrapper).get("id", "")
@@ -91,13 +92,23 @@ def parse_drawio_xml(xml: str) -> dict:
         id_label[cid] = cell_labels[c] = _clean_label(label)
         id_parent[cid] = c.get("parent", "")
         id_style[cid] = (c.get("style") or "").lower()
+        if cid and c.get("edge") == "1":
+            edge_ids.add(cid)
+
+    # draw.io stores text placed on a connector ("Connector with Label", or a
+    # second label) as a vertex inside the edge. It names the data flow; it is
+    # not a component, and it doesn't make the edge a group.
+    edge_labels: dict[str, list[str]] = {}
+    for c in cells:
+        if c.get("vertex") == "1" and c.get("parent") in edge_ids and cell_labels[c]:
+            edge_labels.setdefault(c.get("parent", ""), []).append(cell_labels[c])
 
     # Identify group cells (swimlane or any vertex that acts as parent).
     # pontytail: O(n) scan; fine for any diagram a human would draw.
     parent_count: dict[str, int] = {}
     for c in cells:
         p = c.get("parent", "")
-        if p not in ("0", "1"):
+        if p not in ("0", "1") and p not in edge_ids:
             parent_count[p] = parent_count.get(p, 0) + 1
 
     group_ids: set[str] = {
@@ -116,6 +127,8 @@ def parse_drawio_xml(xml: str) -> dict:
         if not label:
             continue
         parent = id_parent.get(cid, "")
+        if parent in edge_ids:
+            continue
         group_label = id_label.get(parent, "") if parent not in ("0", "1") else ""
         components.append({
             "id": cid,
@@ -134,7 +147,7 @@ def parse_drawio_xml(xml: str) -> dict:
         tgt = id_label.get(tgt_id, tgt_id) or tgt_id
         if src and tgt:
             connections.append({
-                "label": cell_labels[c],
+                "label": ", ".join(filter(None, [cell_labels[c], *edge_labels.get(cell_ids[c], [])])),
                 "from": src,
                 "to": tgt,
             })
